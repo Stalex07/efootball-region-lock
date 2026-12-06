@@ -6,6 +6,7 @@
 
 .DESCRIPTION
     Measures your latency to every Google Cloud and Amazon Web Services region,
+    and to every Amazon Local Zone (small AWS sites in cities such as Lima),
     keeps the closest ones and blocks the rest in Windows Firewall.
 
     The rules apply ONLY to eFootball.exe and ONLY to outbound UDP traffic
@@ -21,9 +22,12 @@
     Never blocked:
       - Amazon regions the game talks to for its central services
         (ap-northeast-1 Tokyo, us-west-2 Oregon, eu-west-1 Ireland).
-      - Amazon Local Zones / edge servers and Global Accelerator addresses.
+      - Amazon edge servers and Global Accelerator addresses (166.117.x.x).
       - Google "global" services.
-      - Any region whose latency could not be measured.
+      - Any region or Local Zone whose latency could not be measured.
+
+    Amazon Local Zones that are close (under MaxPing) are kept on top of the
+    regions, so they do not use up MaxServers. Far Local Zones are blocked.
 
 .PARAMETER Mode
     Apply   : measure, then create the firewall rules (default).
@@ -105,7 +109,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$ToolVersion  = '1.3.4'
+$ToolVersion  = '1.4.0'
 $Credit       = 'Powered by @mrstalex'
 $RuleGroup    = 'eFootball Region Lock'
 $RuleTag      = 'Created by eFootball Region Lock'   # every rule we create starts its description with this
@@ -140,6 +144,7 @@ $HistoryFile  = Join-Path $DataDir 'match-history.csv'
 $AwsNames = @{
     'us-east-1' = 'N. Virginia'; 'us-east-2' = 'Ohio'; 'us-west-1' = 'N. California'; 'us-west-2' = 'Oregon'
     'ca-central-1' = 'Montreal'; 'ca-west-1' = 'Calgary'; 'mx-central-1' = 'Queretaro'; 'sa-east-1' = 'Sao Paulo'
+    'sa-west-1' = 'Santiago'
     'eu-west-1' = 'Ireland'; 'eu-west-2' = 'London'; 'eu-west-3' = 'Paris'; 'eu-central-1' = 'Frankfurt'
     'eu-central-2' = 'Zurich'; 'eu-north-1' = 'Stockholm'; 'eu-south-1' = 'Milan'; 'eu-south-2' = 'Spain'
     'il-central-1' = 'Tel Aviv'; 'me-central-1' = 'UAE'; 'me-south-1' = 'Bahrain'; 'af-south-1' = 'Cape Town'
@@ -158,6 +163,15 @@ $AwsZoneCities = @{
     'sea' = 'Seattle'; 'los' = 'Lagos'; 'ham' = 'Hamburg'; 'waw' = 'Warsaw'; 'ath' = 'Athens'; 'ist' = 'Istanbul'
     'mct' = 'Muscat'; 'ccu' = 'Kolkata'; 'del' = 'Delhi'; 'bkk' = 'Bangkok'; 'tpe' = 'Taipei'; 'mnl' = 'Manila'
     'per' = 'Perth'; 'akl' = 'Auckland'; 'hel' = 'Helsinki'; 'cph' = 'Copenhagen'; 'mad' = 'Madrid'
+    'mci' = 'Kansas City'; 'clt' = 'Charlotte'; 'hnl' = 'Honolulu'; 'man' = 'Manchester'; 'ber' = 'Berlin'
+    'dtm' = 'Dortmund'; 'muc' = 'Munich'; 'han' = 'Hanoi'; 'sin' = 'Singapore'; 'sfo' = 'San Francisco'
+    'tpa' = 'Tampa'; 'dtw' = 'Detroit'; 'bna' = 'Nashville'; 'was' = 'Washington'
+}
+
+function Get-ZoneCity([string]$Zone) {
+    # us-east-1-lim-1 / us-west-2-las-1b / us-east-1-wl1-clt-wlz-1 / ap-southeast-1-sggov-sin-1b
+    if ($Zone -match '-(?:wl\d-)?([a-z]{2,3})-(?:wlz-)?\d+[a-z]?$' -and $AwsZoneCities.ContainsKey($Matches[1])) { return $AwsZoneCities[$Matches[1]] }
+    ''
 }
 
 # ---------------------------------------------------------------- helpers
@@ -437,6 +451,53 @@ function Measure-GcpRegion([string]$Region) {
     $null
 }
 
+function Get-ZoneProbeAddresses([string[]]$Cidrs) {
+    # A few addresses spread over each IPv4 range of a Local Zone. Some of them are
+    # running servers that answer ping, which tells us how far the zone really is.
+    $list = @()
+    foreach ($cidr in ($Cidrs | Select-Object -First 4)) {
+        $parts = $cidr.Split('/')
+        $n = ConvertTo-IPv4Number $parts[0]
+        if ($null -eq $n) { continue }
+        $size = [math]::Pow(2, 32 - [int]$parts[1])
+        foreach ($off in 1, 2, 10, 20, 50, 100, 200, 300, 500, 1000, 1500, 2000) {
+            if ($off -ge $size - 1) { continue }
+            $x = $n + $off
+            $list += ('{0}.{1}.{2}.{3}' -f (($x -shr 24) -band 255), (($x -shr 16) -band 255), (($x -shr 8) -band 255), ($x -band 255))
+        }
+    }
+    $list
+}
+
+function Measure-AwsZone([string[]]$Cidrs) {
+    # Local Zones have no public test endpoint, so: ping the probe addresses all at once,
+    # take the one that answers fastest and measure it 5 times. Only ICMP ping is sent.
+    $cands = @(Get-ZoneProbeAddresses $Cidrs)
+    if ($cands.Count -eq 0) { return $null }
+    $pingers = @(); $tasks = @()
+    foreach ($ip in $cands) {
+        $pg = New-Object Net.NetworkInformation.Ping
+        $pingers += $pg
+        $tasks += $pg.SendPingAsync($ip, 800)
+    }
+    try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks, 3000) } catch { }
+    $best = $null; $bestRtt = [int64]::MaxValue
+    for ($i = 0; $i -lt $tasks.Count; $i++) {
+        $t = $tasks[$i]
+        if ($t.Status -ne 'RanToCompletion') { continue }
+        if ($t.Result.Status -eq 'Success' -and $t.Result.RoundtripTime -lt $bestRtt) { $best = $cands[$i]; $bestRtt = $t.Result.RoundtripTime }
+    }
+    $pingers | ForEach-Object { $_.Dispose() }
+    if (-not $best) { return $null }
+    $ping = New-Object Net.NetworkInformation.Ping
+    $vals = @()
+    for ($i = 0; $i -lt 5; $i++) {
+        try { $r = $ping.Send($best, 1000); if ($r.Status -eq 'Success') { $vals += [double]$r.RoundtripTime } } catch { }
+    }
+    $ping.Dispose()
+    Get-Stats $vals
+}
+
 # ---------------------------------------------------------------- IPv4 + cloud lookup
 
 function ConvertTo-IPv4Number([string]$Ip) {
@@ -489,7 +550,7 @@ function New-CloudTable($Lists) {
             $kind = 'edge'
         } elseif ($p.network_border_group -ne $p.region) {
             $kind = 'zone'
-            if ($p.network_border_group -match '-([a-z]{2,3})-\d+$' -and $AwsZoneCities.ContainsKey($Matches[1])) { $loc = $AwsZoneCities[$Matches[1]] }
+            $loc = Get-ZoneCity $p.network_border_group
         } elseif ($AwsNames.ContainsKey($p.region)) {
             $loc = $AwsNames[$p.region]
         }
@@ -953,16 +1014,20 @@ $gcpRegions = @($gcp.prefixes | ForEach-Object { $_.scope } |
 $awsRegions = @($aws.prefixes |
     Where-Object { $_.service -eq 'EC2' -and $_.region -eq $_.network_border_group -and $_.region -cmatch $regionPattern -and $_.region -notlike 'cn-*' -and $_.region -notlike 'us-gov-*' } |
     ForEach-Object { $_.region } | Sort-Object -Unique)
+$awsZones = @($aws.prefixes |
+    Where-Object { $_.service -eq 'EC2' -and $_.region -ne $_.network_border_group -and $_.network_border_group -cmatch $regionPattern -and $_.region -notlike 'cn-*' -and $_.region -notlike 'us-gov-*' } |
+    Group-Object network_border_group | Sort-Object Name)
 
 $results = New-Object System.Collections.Generic.List[object]
-$total = $gcpRegions.Count + $awsRegions.Count
+$total = $gcpRegions.Count + $awsRegions.Count + $awsZones.Count
 $done = 0
-Say ("Measuring latency to {0} regions, 5 samples each (about 2-3 minutes)..." -f $total) ("Midiendo la latencia a {0} regiones, 5 muestras cada una (2-3 minutos aprox.)..." -f $total)
+Say ("Measuring latency to {0} regions and {1} Amazon Local Zones, 5 samples each (about 3-4 minutes)..." -f ($gcpRegions.Count + $awsRegions.Count), $awsZones.Count) `
+    ("Midiendo la latencia a {0} regiones y {1} Local Zones de Amazon, 5 muestras cada una (3-4 minutos aprox.)..." -f ($gcpRegions.Count + $awsRegions.Count), $awsZones.Count)
 
-function New-Result($Provider, $Region, $Location, $Stats) {
+function New-Result($Provider, $Region, $Location, $Stats, [bool]$IsZone = $false) {
     $ping = $null; $jit = $null
     if ($Stats) { $ping = $Stats.Median; $jit = $Stats.Jitter }
-    [pscustomobject]@{ Provider = $Provider; Region = $Region; Location = $Location; Ping = $ping; Jitter = $jit; Decision = ''; Blocked = $false }
+    [pscustomobject]@{ Provider = $Provider; Region = $Region; Location = $Location; Ping = $ping; Jitter = $jit; IsZone = $IsZone; Decision = ''; Blocked = $false }
 }
 
 foreach ($r in $gcpRegions) {
@@ -979,17 +1044,35 @@ foreach ($r in $awsRegions) {
     if ($AwsNames.ContainsKey($r)) { $loc = $AwsNames[$r] }
     $results.Add((New-Result 'Amazon' $r $loc (Measure-Tcp "ec2.$r.amazonaws.com")))
 }
+foreach ($z in $awsZones) {
+    $done++
+    Write-Progress -Activity 'eFootball Region Lock' -Status "Amazon Local Zone: $($z.Name)" -PercentComplete ([int](100 * $done / $total))
+    $city = Get-ZoneCity $z.Name
+    $loc = 'Local Zone'
+    if ($city) { $loc = "$city (Local Zone)" }
+    $cidrs = @($z.Group | ForEach-Object { $_.ip_prefix } | Where-Object { Test-Cidr $_ })
+    $results.Add((New-Result 'Amazon' $z.Name $loc (Measure-AwsZone $cidrs) $true))
+}
 Write-Progress -Activity 'eFootball Region Lock' -Completed
 
 # --- decide (automatic)
 $allowedKeys = New-Object 'System.Collections.Generic.HashSet[string]'
 $count = 0
-foreach ($row in ($results | Where-Object { $null -ne $_.Ping } | Sort-Object Ping)) {
+foreach ($row in ($results | Where-Object { $null -ne $_.Ping -and -not $_.IsZone } | Sort-Object Ping)) {
     $underLimit = ($MaxServers -le 0) -or ($count -lt $MaxServers)
     if (($count -lt $MinServers) -or (($row.Ping -le $MaxPing) -and $underLimit)) {
         [void]$allowedKeys.Add("$($row.Provider)/$($row.Region)")
         $count++
     }
+}
+# Local Zones (e.g. Lima) are kept on top of the regions, so a nearby zone never pushes a
+# full region out of the list. A zone is kept only if it is under MaxPing AND no farther
+# than the farthest region kept, so distant zones (e.g. in another continent) stay blocked.
+$zoneLimit = $MaxPing
+$keptRegionPings = @($results | Where-Object { -not $_.IsZone -and $allowedKeys.Contains("$($_.Provider)/$($_.Region)") } | ForEach-Object { $_.Ping })
+if ($keptRegionPings.Count -gt 0) { $zoneLimit = [math]::Min($MaxPing, ($keptRegionPings | Measure-Object -Maximum).Maximum) }
+foreach ($row in ($results | Where-Object { $null -ne $_.Ping -and $_.IsZone -and $_.Ping -le $zoneLimit })) {
+    [void]$allowedKeys.Add("$($row.Provider)/$($row.Region)")
 }
 
 # --- manual choice (Pick)
@@ -1030,13 +1113,13 @@ $results | Sort-Object @{ Expression = { if ($null -eq $_.Ping) { 99999 } else {
                  @{ Label = 'Jitter (ms)'; Expression = { if ($null -eq $_.Jitter) { '-' } else { $_.Jitter } }; Align = 'Right' },
                  @{ Label = (T 'Stability' 'Estabilidad'); Expression = { Get-Stability $_.Jitter } },
                  @{ Label = (T 'Decision' 'Decision'); Expression = { $_.Decision } } -AutoSize | Out-Host
-Say 'Latency is the median of 5 samples to each region''s test endpoint: an estimate, not the exact ping of a match.' `
-    'La latencia es la mediana de 5 muestras al punto de prueba de cada region: una estimacion, no el ping exacto de un partido.' 'DarkGray'
+Say 'Latency is the median of 5 samples to each region''s test endpoint (Local Zones: ping to a server inside the zone): an estimate, not the exact ping of a match.' `
+    'La latencia es la mediana de 5 muestras al punto de prueba de cada region (Local Zones: ping a un servidor de la zona): una estimacion, no el ping exacto de un partido.' 'DarkGray'
 Write-Host ''
 
 $close = @($results | Where-Object { $allowedKeys.Contains("$($_.Provider)/$($_.Region)") } | Sort-Object Ping)
 Say 'Match servers you will keep:' 'Servidores de partido que se mantienen:' 'Green'
-$close | ForEach-Object { Write-Host ("  {0,-7} {1,-24} {2,-16} {3} ms" -f $_.Provider, $_.Region, $_.Location, $_.Ping) -ForegroundColor Green }
+$close | ForEach-Object { Write-Host ("  {0,-7} {1,-24} {2,-24} {3} ms" -f $_.Provider, $_.Region, $_.Location, $_.Ping) -ForegroundColor Green }
 
 # --- build the block list
 $blockedGcp = @($results | Where-Object { $_.Blocked -and $_.Provider -eq 'Google' } | ForEach-Object { $_.Region })
@@ -1053,11 +1136,12 @@ foreach ($p in $gcp.prefixes) {
         if ($p.PSObject.Properties['ipv6Prefix']) { Add-Range $p.ipv6Prefix }
     }
 }
+# network_border_group is the region itself for regional ranges and the zone name for Local Zones.
 foreach ($p in $aws.prefixes) {
-    if ($p.service -eq 'EC2' -and $p.region -eq $p.network_border_group -and $blockedAws -contains $p.region) { Add-Range $p.ip_prefix }
+    if ($p.service -eq 'EC2' -and $blockedAws -contains $p.network_border_group) { Add-Range $p.ip_prefix }
 }
 foreach ($p in $aws.ipv6_prefixes) {
-    if ($p.service -eq 'EC2' -and $p.region -eq $p.network_border_group -and $blockedAws -contains $p.region) { Add-Range $p.ipv6_prefix }
+    if ($p.service -eq 'EC2' -and $blockedAws -contains $p.network_border_group) { Add-Range $p.ipv6_prefix }
 }
 $rangeList = @($ranges | Sort-Object)
 if ($invalid -gt 0) {

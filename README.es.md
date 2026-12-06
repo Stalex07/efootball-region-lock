@@ -66,7 +66,8 @@ Los servidores de partido de eFootball funcionan en **Google Cloud** y **Amazon 
 ```text
 1. Busca el juego          detecta Steam y la app de Xbox (Microsoft Store) automáticamente
 2. Descarga las listas     listas oficiales de IP de Google y Amazon
-3. Mide la latencia        a cada región de Google Cloud y AWS (unas 85, 5 muestras cada una, 2-3 minutos)
+3. Mide la latencia        a cada región de Google Cloud y AWS (unas 85) y a cada Local Zone de Amazon
+                           como Lima (unas 75), 5 muestras cada una, 3-4 minutos
 4. Mantiene las cercanas   p. ej. todo lo que esté por debajo de 100 ms, hasta 4 regiones
 5. Bloquea el resto        Firewall de Windows, SOLO para eFootball, SOLO UDP de salida
 ```
@@ -79,6 +80,7 @@ Cómo se mide la latencia:
 |---|---|
 | Google Cloud | Tiempo de conexión TCP al servidor regional oficial de Google, `storage.<región>.rep.googleapis.com` (o `compute.<región>...` donde no hay storage), que se atiende dentro de cada región |
 | Amazon Web Services | Tiempo de conexión TCP al servidor oficial de cada región, `ec2.<región>.amazonaws.com` |
+| Amazon Local Zones (ej. Lima `us-east-1-lim-1`) | No tienen un punto de prueba público, así que la herramienta hace ping a la vez a varias direcciones de los rangos oficiales de la zona y mide la que responde más rápido. Si ninguna responde, la zona queda abierta |
 
 Cada región se mide **5 veces**. La herramienta usa la **mediana** como latencia estimada y muestra el **jitter** (cuánto varían las muestras) como nivel de estabilidad: Alta, Media o Baja.
 
@@ -104,7 +106,7 @@ Entra en la **[última versión](https://github.com/Stalex07/efootball-region-lo
 Opcional: comprueba que el ZIP es el original. Abre PowerShell en tu carpeta de Descargas y ejecuta:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v1.3.4.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v1.4.0.zip -Algorithm SHA256
 ```
 
 El resultado tiene que coincidir con el **SHA-256** que aparece en las notas de la versión.
@@ -144,7 +146,7 @@ Haz doble clic en **`Run.bat`**. Windows te pide permiso de administrador: pulsa
 
 ### 3. Primero simula (opción 1)
 
-Pulsa **1**. La herramienta encuentra tu juego, mide la latencia a unas 85 regiones de servidores (2-3 minutos) y muestra una tabla con la latencia estimada, el jitter y la estabilidad de cada región, y lo que se **mantiene** o se **bloquearía**. **Todavía no cambia nada.**
+Pulsa **1**. La herramienta encuentra tu juego, mide la latencia a unas 85 regiones de servidores y 75 Local Zones de Amazon (3-4 minutos) y muestra una tabla con la latencia estimada, el jitter y la estabilidad de cada región, y lo que se **mantiene** o se **bloquearía**. **Todavía no cambia nada.**
 
 Ejemplo para un jugador en Lima, Perú:
 
@@ -241,7 +243,8 @@ El historial se guarda en `%LOCALAPPDATA%\eFootball Region Lock\match-history.cs
 | Qué | Por qué |
 |---|---|
 | Amazon `ap-northeast-1` (Tokio), `us-west-2` (Oregón), `eu-west-1` (Irlanda) | El juego se comunicó con estas regiones en todos los partidos de las pruebas del autor (login, emparejamiento, servicios del juego). Se dejan abiertas para que el juego siga funcionando. Konami podría cambiarlo en el futuro |
-| Amazon Local Zones y direcciones Global Accelerator (`166.117.x.x`) | Son direcciones anycast/edge: no se puede medir dónde están de verdad |
+| Direcciones Amazon Global Accelerator (`166.117.x.x`) | Son direcciones anycast/edge: no se puede medir dónde están de verdad |
+| Amazon Local Zones más cercanas que tu región permitida más lejana (ej. `us-east-1-lim-1` Lima) | Desde la v1.4.0 se miden haciendo ping a servidores de la zona. Las cercanas se mantienen además de las regiones (no gastan MaxServers); las lejanas se bloquean |
 | Servicios "global" de Google | No están en un país concreto |
 | Cualquier región que no se haya podido medir | Por seguridad |
 | Al menos las 2 regiones más cercanas | Para que siempre puedas encontrar partido, aunque vivas lejos de todos los servidores |

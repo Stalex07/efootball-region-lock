@@ -66,7 +66,8 @@ eFootball's match servers run on **Google Cloud** and **Amazon Web Services**. B
 ```text
 1. Find the game         Steam and the Xbox app (Microsoft Store) are detected automatically
 2. Download IP lists     official lists from Google and Amazon
-3. Measure latency       to every Google Cloud and AWS region (about 85, 5 samples each, 2-3 minutes)
+3. Measure latency       to every Google Cloud and AWS region (about 85) and every Amazon Local Zone
+                          such as Lima (about 75), 5 samples each, 3-4 minutes
 4. Keep the closest      e.g. everything under 100 ms, up to 4 regions
 5. Block the rest        Windows Firewall, ONLY for eFootball, ONLY outbound UDP
 ```
@@ -79,6 +80,7 @@ How latency is measured:
 |---|---|
 | Google Cloud | TCP connect time to Google's official regional endpoint `storage.<region>.rep.googleapis.com` (or `compute.<region>...` where storage is not available), which is served inside each region |
 | Amazon Web Services | TCP connect time to the official regional endpoint `ec2.<region>.amazonaws.com` |
+| Amazon Local Zones (e.g. Lima `us-east-1-lim-1`) | They have no public test endpoint, so the tool pings a few addresses inside the zone's official IP ranges at once and measures the one that answers fastest. If none answers, the zone stays open |
 
 Each region is measured **5 times**. The tool uses the **median** as the estimated latency and shows the **jitter** (how much the samples vary) as a stability rating: High, Medium or Low.
 
@@ -104,7 +106,7 @@ Go to the **[latest release](https://github.com/Stalex07/efootball-region-lock/r
 Optional: check that the ZIP is the original. Open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v1.3.4.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v1.4.0.zip -Algorithm SHA256
 ```
 
 The result must match the **SHA-256** shown in the release notes.
@@ -144,7 +146,7 @@ Double-click **`Run.bat`**. Windows asks for administrator permission: click **Y
 
 ### 3. Simulate first (option 1)
 
-Press **1**. The tool finds your game, measures the latency to about 85 server regions (2-3 minutes) and shows a table with the estimated latency, jitter and stability of each region, and what would be **kept** or **blocked**. **Nothing is changed yet.**
+Press **1**. The tool finds your game, measures the latency to about 85 server regions and 75 Amazon Local Zones (3-4 minutes) and shows a table with the estimated latency, jitter and stability of each region, and what would be **kept** or **blocked**. **Nothing is changed yet.**
 
 Example for a player in Lima, Peru:
 
@@ -241,7 +243,8 @@ The history is saved in `%LOCALAPPDATA%\eFootball Region Lock\match-history.csv`
 | What | Why |
 |---|---|
 | Amazon `ap-northeast-1` (Tokyo), `us-west-2` (Oregon), `eu-west-1` (Ireland) | The game kept talking to these regions in every match of the author's tests (login, matchmaking, game services). They stay open so the game keeps working. Konami may change this in the future |
-| Amazon Local Zones and Global Accelerator addresses (`166.117.x.x`) | Anycast/edge addresses: their real location cannot be measured |
+| Amazon Global Accelerator addresses (`166.117.x.x`) | Anycast/edge addresses: their real location cannot be measured |
+| Amazon Local Zones closer than your farthest kept region (e.g. `us-east-1-lim-1` Lima) | Measured by pinging servers inside the zone since v1.4.0. Close zones are kept on top of the regions (they do not use up MaxServers); far zones are blocked |
 | Google `global` services | Not tied to a country |
 | Any region the tool could not measure | Safety first |
 | At least the 2 closest regions | So you can always find matches, even far from every server |
