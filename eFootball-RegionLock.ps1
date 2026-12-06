@@ -38,6 +38,7 @@
     History : show the matches saved by Match and Monitor.
     Remove  : delete every rule created by this tool.
     Status  : show the rules currently in place.
+    Library : only load the functions (used by the window, eFootball-RegionLock-GUI.ps1).
 
 .PARAMETER MaxPing
     Highest estimated latency (ms) a region may have to stay allowed. Default 100.
@@ -76,7 +77,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Apply', 'DryRun', 'Pick', 'Match', 'Monitor', 'History', 'Remove', 'Status')]
+    [ValidateSet('Apply', 'DryRun', 'Pick', 'Match', 'Monitor', 'History', 'Remove', 'Status', 'Library')]
     [string]$Mode = 'Apply',
 
     [ValidateRange(10, 500)]
@@ -109,7 +110,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$ToolVersion  = '1.4.0'
+$ToolVersion  = '2.0.0'
 $Credit       = 'Powered by @mrstalex'
 $RuleGroup    = 'eFootball Region Lock'
 $RuleTag      = 'Created by eFootball Region Lock'   # every rule we create starts its description with this
@@ -452,26 +453,35 @@ function Measure-GcpRegion([string]$Region) {
 }
 
 function Get-ZoneProbeAddresses([string[]]$Cidrs) {
-    # A few addresses spread over each IPv4 range of a Local Zone. Some of them are
-    # running servers that answer ping, which tells us how far the zone really is.
-    $list = @()
-    foreach ($cidr in ($Cidrs | Select-Object -First 4)) {
+    # Addresses spread over the IPv4 ranges of a zone. Only a few of them are running servers
+    # that answer ping (in Buenos Aires about 1 in 40), and they are usually at the start of a
+    # range, so: the first 40 addresses of each range plus a sample of the rest. At most ~300,
+    # all pinged at the same time, so it still takes about one second.
+    $cidrs = @($Cidrs | Select-Object -First 4)
+    if ($cidrs.Count -eq 0) { return @() }
+    $perRange = [int][math]::Floor(300 / $cidrs.Count)
+    $list = New-Object System.Collections.Generic.List[string]
+    foreach ($cidr in $cidrs) {
         $parts = $cidr.Split('/')
         $n = ConvertTo-IPv4Number $parts[0]
         if ($null -eq $n) { continue }
-        $size = [math]::Pow(2, 32 - [int]$parts[1])
-        foreach ($off in 1, 2, 10, 20, 50, 100, 200, 300, 500, 1000, 1500, 2000) {
-            if ($off -ge $size - 1) { continue }
+        $size = [int64][math]::Pow(2, 32 - [int]$parts[1])
+        $offsets = New-Object 'System.Collections.Generic.SortedSet[int64]'
+        for ($o = 1; $o -le 40 -and $o -lt $size - 1; $o++) { [void]$offsets.Add($o) }
+        foreach ($o in 50, 100, 200, 300, 500, 1000, 1500, 2000) { if ($o -lt $size - 1) { [void]$offsets.Add($o) } }
+        $step = [int64][math]::Max(16, [math]::Floor($size / ($perRange - 40)))
+        for ($o = 41; $o -lt $size - 1 -and $offsets.Count -lt $perRange; $o += $step) { [void]$offsets.Add($o) }
+        foreach ($off in $offsets) {
             $x = $n + $off
-            $list += ('{0}.{1}.{2}.{3}' -f (($x -shr 24) -band 255), (($x -shr 16) -band 255), (($x -shr 8) -band 255), ($x -band 255))
+            $list.Add(('{0}.{1}.{2}.{3}' -f (($x -shr 24) -band 255), (($x -shr 16) -band 255), (($x -shr 8) -band 255), ($x -band 255)))
         }
     }
     $list
 }
 
-function Measure-AwsZone([string[]]$Cidrs) {
-    # Local Zones have no public test endpoint, so: ping the probe addresses all at once,
-    # take the one that answers fastest and measure it 5 times. Only ICMP ping is sent.
+function Find-PingableAddress([string[]]$Cidrs) {
+    # Pings a few addresses of the ranges all at once and returns the one that answers
+    # fastest, or $null. Only ICMP ping is sent.
     $cands = @(Get-ZoneProbeAddresses $Cidrs)
     if ($cands.Count -eq 0) { return $null }
     $pingers = @(); $tasks = @()
@@ -488,6 +498,13 @@ function Measure-AwsZone([string[]]$Cidrs) {
         if ($t.Result.Status -eq 'Success' -and $t.Result.RoundtripTime -lt $bestRtt) { $best = $cands[$i]; $bestRtt = $t.Result.RoundtripTime }
     }
     $pingers | ForEach-Object { $_.Dispose() }
+    $best
+}
+
+function Measure-AwsZone([string[]]$Cidrs) {
+    # Local Zones have no public test endpoint, so: find a server inside the zone that
+    # answers ping and measure it 5 times.
+    $best = Find-PingableAddress $Cidrs
     if (-not $best) { return $null }
     $ping = New-Object Net.NetworkInformation.Ping
     $vals = @()
@@ -705,11 +722,52 @@ function Get-MatchInfo($Peer, $Table) {
             $type = T 'Game server (Amazon edge network)' 'Servidor de juego (red edge de Amazon)'
             $where = T 'Amazon edge address (exact city cannot be identified)' 'Direccion edge de Amazon (no se puede saber la ciudad exacta)'
         }
-        [pscustomobject]@{ Type = 'Server'; TypeText = $type; Cloud = $cloud.Cloud; Region = $cloud.Region; Location = $cloud.Location; Where = $where }
+        [pscustomobject]@{ Type = 'Server'; TypeText = $type; Cloud = $cloud.Cloud; Region = $cloud.Region; Location = $cloud.Location; Where = $where; Kind = $cloud.Kind }
     } else {
         [pscustomobject]@{ Type = 'P2P'; TypeText = (T 'Peer-to-peer (directly with the other player)' 'Peer-to-peer (directo con el otro jugador)');
-                           Cloud = '-'; Region = '-'; Location = '-'; Where = '-' }
+                           Cloud = '-'; Region = '-'; Location = '-'; Where = '-'; Kind = '' }
     }
+}
+
+function Test-PingReply([string]$Ip, [int]$Tries = 3) {
+    $p = New-Object Net.NetworkInformation.Ping
+    try {
+        for ($i = 0; $i -lt $Tries; $i++) {
+            try { if ($p.Send($Ip, 1000).Status -eq 'Success') { return $true } } catch { }
+        }
+        $false
+    } finally { $p.Dispose() }
+}
+
+function Test-InCidr([string]$Ip, [string]$Cidr) {
+    $n = ConvertTo-IPv4Number $Ip
+    $parts = $Cidr.Split('/')
+    $net = ConvertTo-IPv4Number $parts[0]
+    if ($null -eq $n -or $null -eq $net) { return $false }
+    $len = [int]$parts[1]
+    $mask = 0; if ($len -gt 0) { $mask = (4294967295 -shl (32 - $len)) -band 4294967295 }
+    (($n -band $mask) -eq ($net -band $mask))
+}
+
+function Get-PingTarget($Peer, $Info, $Lists) {
+    # Some game servers (e.g. in Amazon's Lima Local Zone) ignore ping. Then another server of
+    # the same zone / region that does answer is pinged instead: same building and same route,
+    # so its latency is a close estimate. Estimated = $true tells the user so.
+    $direct = [pscustomobject]@{ Ip = $Peer.Ip; Estimated = $false }
+    if (Test-PingReply $Peer.Ip) { return $direct }
+    if ($Info.Type -ne 'Server' -or $Info.Kind -eq 'edge') { return $direct }
+    if ($Info.Cloud -eq 'Google Cloud') {
+        $cidrs = @($Lists.Gcp.prefixes | Where-Object { $_.scope -eq $Info.Region -and $_.PSObject.Properties['ipv4Prefix'] } | ForEach-Object { $_.ipv4Prefix })
+    } else {
+        $cidrs = @($Lists.Aws.prefixes | Where-Object { $_.service -eq 'EC2' -and $_.network_border_group -eq $Info.Region } | ForEach-Object { $_.ip_prefix })
+    }
+    $cidrs = @($cidrs | Where-Object { Test-Cidr $_ } | Sort-Object -Unique)
+    # The range that holds the game server itself goes first: it is the closest neighbour.
+    $own = @($cidrs | Where-Object { Test-InCidr $Peer.Ip $_ })
+    $ordered = @($own) + @($cidrs | Where-Object { $own -notcontains $_ })
+    $proxy = Find-PingableAddress $ordered
+    if ($proxy) { return [pscustomobject]@{ Ip = $proxy; Estimated = $true } }
+    $direct
 }
 
 function Save-History($Info, $Stats, [string]$Source) {
@@ -735,7 +793,7 @@ function Save-History($Info, $Stats, [string]$Source) {
     }
 }
 
-function Show-MatchCard($Info, $Stats, [int]$Packets) {
+function Show-MatchCard($Info, $Stats, [int]$Packets, [bool]$Estimated = $false) {
     $color = 'Green'
     $q = Get-Quality $Stats.Ping $Stats.Jitter $Stats.Loss
     if ($q -eq (T 'Fair' 'Regular')) { $color = 'Yellow' } elseif ($q -ne (T 'Good' 'Buena')) { $color = 'Red' }
@@ -751,6 +809,9 @@ function Show-MatchCard($Info, $Stats, [int]$Packets) {
         Write-Host ("  {0,-11}: {1}" -f 'Ping', (T 'no reply (this server ignores ping)' 'sin respuesta (este servidor ignora el ping)')) -ForegroundColor Yellow
     } else {
         Write-Host ("  {0,-11}: {1} ms   Jitter: {2} ms   {3}: {4}%" -f 'Ping', $Stats.Ping, $Stats.Jitter, (T 'Loss' 'Perdida'), $Stats.Loss) -ForegroundColor $color
+        if ($Estimated) {
+            Write-Host ("  {0,-11}  {1}" -f '', (T 'estimated: the game server ignores ping, so another server in the same zone was measured' 'estimado: el servidor del partido ignora el ping, asi que se midio otro servidor de la misma zona')) -ForegroundColor DarkGray
+        }
     }
     Write-Host ("  {0,-11}: {1}" -f (T 'Quality' 'Calidad'), $q) -ForegroundColor $color
     Write-Host ("  {0,-11}: {1} {2}" -f (T 'Traffic' 'Trafico'), $Packets, (T "packets in $CaptureSeconds s" "paquetes en $CaptureSeconds s")) -ForegroundColor DarkGray
@@ -896,6 +957,182 @@ function Invoke-ManualPick($Results, $AllowedKeys) {
     }
 }
 
+# ---------------------------------------------------------------- engine (shared by the console and the window)
+
+function Get-GameTargets([string[]]$Paths) {
+    # The eFootball executables / Store packages the rules will be bound to.
+    # Missing = a -GamePath that does not exist (nothing else is returned then).
+    $exes = @(); $packages = @()
+    if ($Paths) {
+        foreach ($p in $Paths) {
+            if (Test-Path -LiteralPath $p) { $exes += (Get-Item -LiteralPath $p).FullName }
+            else { return [pscustomobject]@{ Exes = @(); Packages = @(); Targets = @(); Missing = $p } }
+        }
+    } else {
+        $exes = @(Find-GameExe)
+        $packages = @(Find-GamePackages)
+    }
+    $targets = @()
+    $targets += @($exes | ForEach-Object { @{ Program = $_ } })
+    $targets += @($packages | ForEach-Object { @{ Package = $_.Sid } })
+    [pscustomobject]@{ Exes = $exes; Packages = $packages; Targets = $targets; Missing = $null }
+}
+
+function New-Result($Provider, $Region, $Location, $Stats, [bool]$IsZone = $false) {
+    $ping = $null; $jit = $null
+    if ($Stats) { $ping = $Stats.Median; $jit = $Stats.Jitter }
+    [pscustomobject]@{ Provider = $Provider; Region = $Region; Location = $Location; Ping = $ping; Jitter = $jit; IsZone = $IsZone; Decision = ''; Blocked = $false }
+}
+
+function Get-MeasureTargets($Lists) {
+    # Every region and Local Zone to measure (only well-formed codes, no China / GovCloud).
+    $regionPattern = '^[a-z0-9-]+$'
+    $list = New-Object System.Collections.Generic.List[object]
+    $gcpRegions = @($Lists.Gcp.prefixes | ForEach-Object { $_.scope } |
+        Where-Object { $_ -and $_ -ne 'global' -and $_ -cmatch $regionPattern } | Sort-Object -Unique)
+    foreach ($r in $gcpRegions) {
+        $loc = ''; if ($GcpNames.ContainsKey($r)) { $loc = $GcpNames[$r] }
+        $list.Add([pscustomobject]@{ Provider = 'Google'; Region = $r; Location = $loc; IsZone = $false; Cidrs = @() })
+    }
+    $awsRegions = @($Lists.Aws.prefixes |
+        Where-Object { $_.service -eq 'EC2' -and $_.region -eq $_.network_border_group -and $_.region -cmatch $regionPattern -and $_.region -notlike 'cn-*' -and $_.region -notlike 'us-gov-*' } |
+        ForEach-Object { $_.region } | Sort-Object -Unique)
+    foreach ($r in $awsRegions) {
+        $loc = ''; if ($AwsNames.ContainsKey($r)) { $loc = $AwsNames[$r] }
+        $list.Add([pscustomobject]@{ Provider = 'Amazon'; Region = $r; Location = $loc; IsZone = $false; Cidrs = @() })
+    }
+    $awsZones = @($Lists.Aws.prefixes |
+        Where-Object { $_.service -eq 'EC2' -and $_.region -ne $_.network_border_group -and $_.network_border_group -cmatch $regionPattern -and $_.region -notlike 'cn-*' -and $_.region -notlike 'us-gov-*' } |
+        Group-Object network_border_group | Sort-Object Name)
+    foreach ($z in $awsZones) {
+        $city = Get-ZoneCity $z.Name
+        $loc = 'Local Zone'; if ($city) { $loc = "$city (Local Zone)" }
+        $cidrs = @($z.Group | ForEach-Object { $_.ip_prefix } | Where-Object { Test-Cidr $_ })
+        $list.Add([pscustomobject]@{ Provider = 'Amazon'; Region = $z.Name; Location = $loc; IsZone = $true; Cidrs = $cidrs })
+    }
+    $list
+}
+
+function Get-TargetLabel($Target) {
+    if ($Target.Provider -eq 'Google') { return "Google Cloud: $($Target.Region)" }
+    if ($Target.IsZone) { return "Amazon Local Zone: $($Target.Region)" }
+    "Amazon: $($Target.Region)"
+}
+
+function Measure-Target($Target) {
+    if ($Target.Provider -eq 'Google') { $stats = Measure-GcpRegion $Target.Region }
+    elseif ($Target.IsZone) { $stats = Measure-AwsZone $Target.Cidrs }
+    else { $stats = Measure-Tcp "ec2.$($Target.Region).amazonaws.com" }
+    New-Result $Target.Provider $Target.Region $Target.Location $stats $Target.IsZone
+}
+
+function Test-AlwaysOpen($Row) {
+    # Regions that can never be blocked: no data, your AlwaysAllow list, or game services.
+    ($null -eq $Row.Ping) -or ($AlwaysAllow -contains $Row.Region) -or ($Row.Provider -eq 'Amazon' -and $ProtectedAws -contains $Row.Region)
+}
+
+function Get-AutoSelection($Results, [int]$Limit, [int]$MaxCount, [int]$MinCount) {
+    # The closest regions: under Limit ms, at most MaxCount (0 = no limit), at least MinCount.
+    $allowedKeys = New-Object 'System.Collections.Generic.HashSet[string]'
+    $count = 0
+    foreach ($row in ($Results | Where-Object { $null -ne $_.Ping -and -not $_.IsZone } | Sort-Object Ping)) {
+        $underLimit = ($MaxCount -le 0) -or ($count -lt $MaxCount)
+        if (($count -lt $MinCount) -or (($row.Ping -le $Limit) -and $underLimit)) {
+            [void]$allowedKeys.Add("$($row.Provider)/$($row.Region)")
+            $count++
+        }
+    }
+    # Local Zones (e.g. Lima) are kept on top of the regions, so a nearby zone never pushes a
+    # full region out of the list. A zone is kept only if it is under Limit AND no farther
+    # than the farthest region kept, so distant zones (e.g. in another continent) stay blocked.
+    $zoneLimit = $Limit
+    $keptRegionPings = @($Results | Where-Object { -not $_.IsZone -and $allowedKeys.Contains("$($_.Provider)/$($_.Region)") } | ForEach-Object { $_.Ping })
+    if ($keptRegionPings.Count -gt 0) { $zoneLimit = [math]::Min($Limit, ($keptRegionPings | Measure-Object -Maximum).Maximum) }
+    foreach ($row in ($Results | Where-Object { $null -ne $_.Ping -and $_.IsZone -and $_.Ping -le $zoneLimit })) {
+        [void]$allowedKeys.Add("$($row.Provider)/$($row.Region)")
+    }
+    ,$allowedKeys
+}
+
+function Set-Decisions($Results, $AllowedKeys, [string]$KeptLabel) {
+    $blockedLabel = T 'BLOCKED' 'BLOQUEADO'
+    foreach ($row in $Results) {
+        $key = "$($row.Provider)/$($row.Region)"
+        if ($AllowedKeys.Contains($key)) {
+            $row.Decision = $KeptLabel
+        } elseif ($AlwaysAllow -contains $row.Region) {
+            $row.Decision = T 'ALLOWED (your list)' 'PERMITIDO (tu lista)'
+        } elseif ($row.Provider -eq 'Amazon' -and $ProtectedAws -contains $row.Region) {
+            $row.Decision = T 'ALLOWED (game services)' 'PERMITIDO (servicios del juego)'
+        } elseif ($null -eq $row.Ping) {
+            $row.Decision = T 'ALLOWED (no data)' 'PERMITIDO (sin datos)'
+        } else {
+            $row.Decision = $blockedLabel
+        }
+        $row.Blocked = ($row.Decision -eq $blockedLabel)
+    }
+}
+
+function Get-BlockRanges($Lists, $Results) {
+    # Every official IP range of the blocked regions / zones, validated.
+    $blockedGcp = @($Results | Where-Object { $_.Blocked -and $_.Provider -eq 'Google' } | ForEach-Object { $_.Region })
+    $blockedAws = @($Results | Where-Object { $_.Blocked -and $_.Provider -eq 'Amazon' } | ForEach-Object { $_.Region })
+    $ranges = New-Object 'System.Collections.Generic.HashSet[string]'
+    $invalid = 0
+    foreach ($p in $Lists.Gcp.prefixes) {
+        if ($blockedGcp -contains $p.scope) {
+            if ($p.PSObject.Properties['ipv4Prefix']) { if (Test-Cidr $p.ipv4Prefix) { [void]$ranges.Add($p.ipv4Prefix) } else { $invalid++ } }
+            if ($p.PSObject.Properties['ipv6Prefix']) { if (Test-Cidr $p.ipv6Prefix) { [void]$ranges.Add($p.ipv6Prefix) } else { $invalid++ } }
+        }
+    }
+    # network_border_group is the region itself for regional ranges and the zone name for Local Zones.
+    foreach ($p in $Lists.Aws.prefixes) {
+        if ($p.service -eq 'EC2' -and $blockedAws -contains $p.network_border_group) { if (Test-Cidr $p.ip_prefix) { [void]$ranges.Add($p.ip_prefix) } else { $invalid++ } }
+    }
+    foreach ($p in $Lists.Aws.ipv6_prefixes) {
+        if ($p.service -eq 'EC2' -and $blockedAws -contains $p.network_border_group) { if (Test-Cidr $p.ipv6_prefix) { [void]$ranges.Add($p.ipv6_prefix) } else { $invalid++ } }
+    }
+    [pscustomobject]@{ Ranges = @($ranges | Sort-Object); Invalid = $invalid; Regions = ($blockedGcp.Count + $blockedAws.Count) }
+}
+
+function Install-ToolRules($Targets, [string[]]$RangeList, $Kept, [string]$ModeName) {
+    # Creates the new rules first, and only then removes the old ones. If anything fails
+    # half-way, the new rules are rolled back, the old ones stay in place and it throws.
+    $oldRules = Get-ToolRules
+    $keepText = ($Kept | ForEach-Object {
+        $detail = "$($_.Ping) ms"
+        if ($_.Location) { $detail = "$($_.Location), $detail" }
+        "$($_.Provider) $($_.Region) ($detail)"
+    }) -join '; '
+    $description = "$RuleTag v$ToolVersion on $(Get-Date -Format 'yyyy-MM-dd HH:mm'). " +
+                   "Mode=$ModeName MaxPing=$MaxPing MaxServers=$MaxServers MinServers=$MinServers. Kept: $keepText"
+    $newNames = New-Object System.Collections.Generic.List[string]
+    try {
+        foreach ($target in $Targets) {
+            $part = 0
+            for ($i = 0; $i -lt $RangeList.Count; $i += $ChunkSize) {
+                $part++
+                $chunk = $RangeList[$i..([Math]::Min($i + $ChunkSize - 1, $RangeList.Count - 1))]
+                $rule = New-NetFirewallRule -DisplayName "$RuleGroup #$part" -Group $RuleGroup -Description $description `
+                    -Direction Outbound -Action Block -Protocol UDP -RemoteAddress $chunk @target
+                $newNames.Add($rule.Name)
+            }
+        }
+    } catch {
+        foreach ($n in $newNames) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
+        throw
+    }
+    if ($oldRules.Count -gt 0) { $oldRules | Remove-NetFirewallRule }
+    [pscustomobject]@{ Created = $newNames.Count; Replaced = $oldRules.Count }
+}
+
+function Test-PktmonAvailable {
+    [bool](Get-Command pktmon.exe -ErrorAction SilentlyContinue) -and [Environment]::OSVersion.Version.Build -ge 19041
+}
+
+# The window (eFootball-RegionLock-GUI.ps1) loads this file only for the functions above.
+if ($Mode -eq 'Library') { return }
+
 # ---------------------------------------------------------------- main
 
 Show-Banner
@@ -919,7 +1156,7 @@ if ($Mode -eq 'Remove') {
 }
 
 if ($Mode -eq 'Match' -or $Mode -eq 'Monitor') {
-    if (-not (Get-Command pktmon.exe -ErrorAction SilentlyContinue) -or [Environment]::OSVersion.Version.Build -lt 19041) {
+    if (-not (Test-PktmonAvailable)) {
         Say 'This option needs Windows 10 version 2004 or newer (pktmon).' 'Esta opcion necesita Windows 10 version 2004 o superior (pktmon).' 'Red'
         exit 1
     }
@@ -936,20 +1173,25 @@ if ($Mode -eq 'Match' -or $Mode -eq 'Monitor') {
     $lists = Get-CloudLists
     if (-not $lists) { Show-Footer; exit 1 }
     $info = Get-MatchInfo $peer (New-CloudTable $lists)
+    $target = Get-PingTarget $peer $info $lists
+    $src = ''; if ($target.Estimated) { $src = ' (est.)' }
 
     $saved = $false
     if ($Mode -eq 'Match') {
         Say 'Measuring ping, jitter and packet loss (10 pings)...' 'Midiendo ping, jitter y perdida de paquetes (10 pings)...'
-        $stats = Measure-Icmp $peer.Ip 10 300
-        Show-MatchCard $info $stats $peer.Packets
-        $saved = Save-History $info $stats 'Check'
+        $stats = Measure-Icmp $target.Ip 10 300
+        Show-MatchCard $info $stats $peer.Packets $target.Estimated
+        $saved = Save-History $info $stats ('Check' + $src)
     } else {
         Write-Host ''
         Write-Host ("  {0}: {1}   {2}" -f (T 'Server' 'Servidor'), $info.Where, $info.TypeText) -ForegroundColor Cyan
-        $stats = Start-LiveMonitor $peer.Ip $peer.ProcessId
+        if ($target.Estimated) {
+            Say '  The game server ignores ping: measuring another server in the same zone (estimate).' '  El servidor del partido ignora el ping: se mide otro servidor de la misma zona (estimado).' 'DarkGray'
+        }
+        $stats = Start-LiveMonitor $target.Ip $peer.ProcessId
         if ($stats.Sent -ge 3) {
-            Show-MatchCard $info $stats $peer.Packets
-            $saved = Save-History $info $stats 'Monitor'
+            Show-MatchCard $info $stats $peer.Packets $target.Estimated
+            $saved = Save-History $info $stats ('Monitor' + $src)
         } else {
             Say 'The monitor stopped before it could measure anything, so nothing was saved.' `
                 'El monitor se detuvo antes de poder medir, asi que no se guardo nada.' 'Yellow'
@@ -974,106 +1216,40 @@ if ($AskSettings) {
 }
 
 # --- game executable
-if ($GamePath) {
-    $exes = @()
-    foreach ($p in $GamePath) {
-        if (Test-Path -LiteralPath $p) { $exes += (Get-Item -LiteralPath $p).FullName }
-        else { Say "File not found: $p" "No se encontro el archivo: $p" 'Red'; exit 1 }
-    }
-} else {
-    $exes = @(Find-GameExe)
-}
-$packages = @()
-if (-not $GamePath) { $packages = @(Find-GamePackages) }
-
-if ($exes.Count -eq 0 -and $packages.Count -eq 0) {
+$game = Get-GameTargets $GamePath
+if ($game.Missing) { Say "File not found: $($game.Missing)" "No se encontro el archivo: $($game.Missing)" 'Red'; exit 1 }
+if ($game.Targets.Count -eq 0) {
     Say 'eFootball was not found automatically (Steam / Xbox app).' 'No se encontro eFootball automaticamente (Steam / app de Xbox).' 'Yellow'
     Say 'Run again with: -GamePath "C:\path\to\eFootball.exe"' 'Vuelve a ejecutarlo con: -GamePath "C:\ruta\a\eFootball.exe"' 'Yellow'
     if ($Mode -ne 'DryRun') { exit 1 }
 } else {
     Say 'Game found:' 'Juego encontrado:'
-    $exes | ForEach-Object { Write-Host "  $_" -ForegroundColor Green }
-    $packages | ForEach-Object { Write-Host ("  Microsoft Store: {0}" -f $_.Name) -ForegroundColor Green }
+    $game.Exes | ForEach-Object { Write-Host "  $_" -ForegroundColor Green }
+    $game.Packages | ForEach-Object { Write-Host ("  Microsoft Store: {0}" -f $_.Name) -ForegroundColor Green }
 }
-
-$targets = @()
-$targets += @($exes | ForEach-Object { @{ Program = $_ } })
-$targets += @($packages | ForEach-Object { @{ Package = $_.Sid } })
 Write-Host ''
 
 # --- official IP lists (validated)
 Say 'Downloading official IP lists from Google and Amazon...' 'Descargando las listas oficiales de IP de Google y Amazon...'
 $lists = Get-CloudLists
 if (-not $lists) { Say 'Nothing was changed.' 'No se cambio nada.' 'Red'; exit 1 }
-$gcp = $lists.Gcp; $aws = $lists.Aws
 
-# --- regions to measure (only well-formed region codes)
-$regionPattern = '^[a-z0-9-]+$'
-$gcpRegions = @($gcp.prefixes | ForEach-Object { $_.scope } |
-    Where-Object { $_ -and $_ -ne 'global' -and $_ -cmatch $regionPattern } | Sort-Object -Unique)
-$awsRegions = @($aws.prefixes |
-    Where-Object { $_.service -eq 'EC2' -and $_.region -eq $_.network_border_group -and $_.region -cmatch $regionPattern -and $_.region -notlike 'cn-*' -and $_.region -notlike 'us-gov-*' } |
-    ForEach-Object { $_.region } | Sort-Object -Unique)
-$awsZones = @($aws.prefixes |
-    Where-Object { $_.service -eq 'EC2' -and $_.region -ne $_.network_border_group -and $_.network_border_group -cmatch $regionPattern -and $_.region -notlike 'cn-*' -and $_.region -notlike 'us-gov-*' } |
-    Group-Object network_border_group | Sort-Object Name)
-
+# --- measure
+$todo = @(Get-MeasureTargets $lists)
+$zoneCount = @($todo | Where-Object { $_.IsZone }).Count
+Say ("Measuring latency to {0} regions and {1} Amazon Local Zones, 5 samples each (about 3-4 minutes)..." -f ($todo.Count - $zoneCount), $zoneCount) `
+    ("Midiendo la latencia a {0} regiones y {1} Local Zones de Amazon, 5 muestras cada una (3-4 minutos aprox.)..." -f ($todo.Count - $zoneCount), $zoneCount)
 $results = New-Object System.Collections.Generic.List[object]
-$total = $gcpRegions.Count + $awsRegions.Count + $awsZones.Count
 $done = 0
-Say ("Measuring latency to {0} regions and {1} Amazon Local Zones, 5 samples each (about 3-4 minutes)..." -f ($gcpRegions.Count + $awsRegions.Count), $awsZones.Count) `
-    ("Midiendo la latencia a {0} regiones y {1} Local Zones de Amazon, 5 muestras cada una (3-4 minutos aprox.)..." -f ($gcpRegions.Count + $awsRegions.Count), $awsZones.Count)
-
-function New-Result($Provider, $Region, $Location, $Stats, [bool]$IsZone = $false) {
-    $ping = $null; $jit = $null
-    if ($Stats) { $ping = $Stats.Median; $jit = $Stats.Jitter }
-    [pscustomobject]@{ Provider = $Provider; Region = $Region; Location = $Location; Ping = $ping; Jitter = $jit; IsZone = $IsZone; Decision = ''; Blocked = $false }
-}
-
-foreach ($r in $gcpRegions) {
+foreach ($t in $todo) {
     $done++
-    Write-Progress -Activity 'eFootball Region Lock' -Status "Google Cloud: $r" -PercentComplete ([int](100 * $done / $total))
-    $loc = ''
-    if ($GcpNames.ContainsKey($r)) { $loc = $GcpNames[$r] }
-    $results.Add((New-Result 'Google' $r $loc (Measure-GcpRegion $r)))
-}
-foreach ($r in $awsRegions) {
-    $done++
-    Write-Progress -Activity 'eFootball Region Lock' -Status "Amazon: $r" -PercentComplete ([int](100 * $done / $total))
-    $loc = ''
-    if ($AwsNames.ContainsKey($r)) { $loc = $AwsNames[$r] }
-    $results.Add((New-Result 'Amazon' $r $loc (Measure-Tcp "ec2.$r.amazonaws.com")))
-}
-foreach ($z in $awsZones) {
-    $done++
-    Write-Progress -Activity 'eFootball Region Lock' -Status "Amazon Local Zone: $($z.Name)" -PercentComplete ([int](100 * $done / $total))
-    $city = Get-ZoneCity $z.Name
-    $loc = 'Local Zone'
-    if ($city) { $loc = "$city (Local Zone)" }
-    $cidrs = @($z.Group | ForEach-Object { $_.ip_prefix } | Where-Object { Test-Cidr $_ })
-    $results.Add((New-Result 'Amazon' $z.Name $loc (Measure-AwsZone $cidrs) $true))
+    Write-Progress -Activity 'eFootball Region Lock' -Status (Get-TargetLabel $t) -PercentComplete ([int](100 * $done / $todo.Count))
+    $results.Add((Measure-Target $t))
 }
 Write-Progress -Activity 'eFootball Region Lock' -Completed
 
 # --- decide (automatic)
-$allowedKeys = New-Object 'System.Collections.Generic.HashSet[string]'
-$count = 0
-foreach ($row in ($results | Where-Object { $null -ne $_.Ping -and -not $_.IsZone } | Sort-Object Ping)) {
-    $underLimit = ($MaxServers -le 0) -or ($count -lt $MaxServers)
-    if (($count -lt $MinServers) -or (($row.Ping -le $MaxPing) -and $underLimit)) {
-        [void]$allowedKeys.Add("$($row.Provider)/$($row.Region)")
-        $count++
-    }
-}
-# Local Zones (e.g. Lima) are kept on top of the regions, so a nearby zone never pushes a
-# full region out of the list. A zone is kept only if it is under MaxPing AND no farther
-# than the farthest region kept, so distant zones (e.g. in another continent) stay blocked.
-$zoneLimit = $MaxPing
-$keptRegionPings = @($results | Where-Object { -not $_.IsZone -and $allowedKeys.Contains("$($_.Provider)/$($_.Region)") } | ForEach-Object { $_.Ping })
-if ($keptRegionPings.Count -gt 0) { $zoneLimit = [math]::Min($MaxPing, ($keptRegionPings | Measure-Object -Maximum).Maximum) }
-foreach ($row in ($results | Where-Object { $null -ne $_.Ping -and $_.IsZone -and $_.Ping -le $zoneLimit })) {
-    [void]$allowedKeys.Add("$($row.Provider)/$($row.Region)")
-}
+$allowedKeys = Get-AutoSelection $results $MaxPing $MaxServers $MinServers
 
 # --- manual choice (Pick)
 $keptLabel = T 'ALLOWED (close)' 'PERMITIDO (cerca)'
@@ -1086,23 +1262,7 @@ if ($Mode -eq 'Pick') {
     $allowedKeys = $picked
     $keptLabel = T 'ALLOWED (your choice)' 'PERMITIDO (tu eleccion)'
 }
-
-$blockedLabel = T 'BLOCKED' 'BLOQUEADO'
-foreach ($row in $results) {
-    $key = "$($row.Provider)/$($row.Region)"
-    if ($allowedKeys.Contains($key)) {
-        $row.Decision = $keptLabel
-    } elseif ($AlwaysAllow -contains $row.Region) {
-        $row.Decision = T 'ALLOWED (your list)' 'PERMITIDO (tu lista)'
-    } elseif ($row.Provider -eq 'Amazon' -and $ProtectedAws -contains $row.Region) {
-        $row.Decision = T 'ALLOWED (game services)' 'PERMITIDO (servicios del juego)'
-    } elseif ($null -eq $row.Ping) {
-        $row.Decision = T 'ALLOWED (no data)' 'PERMITIDO (sin datos)'
-    } else {
-        $row.Decision = $blockedLabel
-    }
-    $row.Blocked = ($row.Decision -eq $blockedLabel)
-}
+Set-Decisions $results $allowedKeys $keptLabel
 
 Write-Host ''
 $results | Sort-Object @{ Expression = { if ($null -eq $_.Ping) { 99999 } else { $_.Ping } } } |
@@ -1122,35 +1282,15 @@ Say 'Match servers you will keep:' 'Servidores de partido que se mantienen:' 'Gr
 $close | ForEach-Object { Write-Host ("  {0,-7} {1,-24} {2,-24} {3} ms" -f $_.Provider, $_.Region, $_.Location, $_.Ping) -ForegroundColor Green }
 
 # --- build the block list
-$blockedGcp = @($results | Where-Object { $_.Blocked -and $_.Provider -eq 'Google' } | ForEach-Object { $_.Region })
-$blockedAws = @($results | Where-Object { $_.Blocked -and $_.Provider -eq 'Amazon' } | ForEach-Object { $_.Region })
-
-$ranges = New-Object 'System.Collections.Generic.HashSet[string]'
-$invalid = 0
-function Add-Range([string]$Cidr) {
-    if (Test-Cidr $Cidr) { [void]$script:ranges.Add($Cidr) } else { $script:invalid++ }
-}
-foreach ($p in $gcp.prefixes) {
-    if ($blockedGcp -contains $p.scope) {
-        if ($p.PSObject.Properties['ipv4Prefix']) { Add-Range $p.ipv4Prefix }
-        if ($p.PSObject.Properties['ipv6Prefix']) { Add-Range $p.ipv6Prefix }
-    }
-}
-# network_border_group is the region itself for regional ranges and the zone name for Local Zones.
-foreach ($p in $aws.prefixes) {
-    if ($p.service -eq 'EC2' -and $blockedAws -contains $p.network_border_group) { Add-Range $p.ip_prefix }
-}
-foreach ($p in $aws.ipv6_prefixes) {
-    if ($p.service -eq 'EC2' -and $blockedAws -contains $p.network_border_group) { Add-Range $p.ipv6_prefix }
-}
-$rangeList = @($ranges | Sort-Object)
-if ($invalid -gt 0) {
-    Say ("Skipped {0} malformed IP range(s) from the downloaded lists." -f $invalid) ("Se ignoraron {0} rango(s) de IP mal formados en las listas descargadas." -f $invalid) 'Yellow'
+$block = Get-BlockRanges $lists $results
+$rangeList = $block.Ranges
+if ($block.Invalid -gt 0) {
+    Say ("Skipped {0} malformed IP range(s) from the downloaded lists." -f $block.Invalid) ("Se ignoraron {0} rango(s) de IP mal formados en las listas descargadas." -f $block.Invalid) 'Yellow'
 }
 
 Write-Host ''
-Say ("Regions to block: {0}  |  IP ranges: {1}" -f ($blockedGcp.Count + $blockedAws.Count), $rangeList.Count) `
-    ("Regiones a bloquear: {0}  |  Rangos de IP: {1}" -f ($blockedGcp.Count + $blockedAws.Count), $rangeList.Count) 'Cyan'
+Say ("Regions to block: {0}  |  IP ranges: {1}" -f $block.Regions, $rangeList.Count) `
+    ("Regiones a bloquear: {0}  |  Rangos de IP: {1}" -f $block.Regions, $rangeList.Count) 'Cyan'
 
 if ($Mode -eq 'DryRun') {
     Write-Host ''
@@ -1176,45 +1316,21 @@ if (-not $Yes) {
     }
 }
 
-# --- apply: create the new rules first, and only then remove the old ones.
-# If anything fails half-way, the new rules are rolled back and the old ones stay in place.
-$oldRules = Get-ToolRules
-
-$keepText = ($close | ForEach-Object {
-    $detail = "$($_.Ping) ms"
-    if ($_.Location) { $detail = "$($_.Location), $detail" }
-    "$($_.Provider) $($_.Region) ($detail)"
-}) -join '; '
-$description = "$RuleTag v$ToolVersion on $(Get-Date -Format 'yyyy-MM-dd HH:mm'). " +
-               "Mode=$Mode MaxPing=$MaxPing MaxServers=$MaxServers MinServers=$MinServers. Kept: $keepText"
-
-$newNames = New-Object System.Collections.Generic.List[string]
+# --- apply
 try {
-    foreach ($target in $targets) {
-        $part = 0
-        for ($i = 0; $i -lt $rangeList.Count; $i += $ChunkSize) {
-            $part++
-            $chunk = $rangeList[$i..([Math]::Min($i + $ChunkSize - 1, $rangeList.Count - 1))]
-            $rule = New-NetFirewallRule -DisplayName "$RuleGroup #$part" -Group $RuleGroup -Description $description `
-                -Direction Outbound -Action Block -Protocol UDP -RemoteAddress $chunk @target
-            $newNames.Add($rule.Name)
-        }
-    }
+    $res = Install-ToolRules $game.Targets $rangeList $close $Mode
 } catch {
     Say "Could not create the firewall rules: $($_.Exception.Message)" "No se pudieron crear las reglas de firewall: $($_.Exception.Message)" 'Red'
-    foreach ($n in $newNames) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
     Say 'The partial changes were undone. Your previous rules (if any) were kept.' 'Se deshicieron los cambios a medias. Tus reglas anteriores (si las habia) se mantienen.' 'Yellow'
     exit 1
 }
-if ($oldRules.Count -gt 0) {
-    $oldRules | Remove-NetFirewallRule
-    Say ("Replaced {0} previous rule(s)." -f $oldRules.Count) ("Se reemplazaron {0} regla(s) anteriores." -f $oldRules.Count)
+if ($res.Replaced -gt 0) {
+    Say ("Replaced {0} previous rule(s)." -f $res.Replaced) ("Se reemplazaron {0} regla(s) anteriores." -f $res.Replaced)
 }
-$created = $newNames.Count
 
 Write-Host ''
-Say ("Done: {0} rule(s) created, only for eFootball and only for UDP." -f $created) `
-    ("Listo: {0} regla(s) creadas, solo para eFootball y solo para UDP." -f $created) 'Green'
+Say ("Done: {0} rule(s) created, only for eFootball and only for UDP." -f $res.Created) `
+    ("Listo: {0} regla(s) creadas, solo para eFootball y solo para UDP." -f $res.Created) 'Green'
 Say 'To undo everything, run Run.bat and choose "Remove".' 'Para deshacerlo todo, abre Run.bat y elige "Quitar".' 'Green'
 Say 'Re-run it every few weeks: Google and Amazon add new IP ranges.' 'Vuelve a ejecutarlo cada pocas semanas: Google y Amazon agregan rangos nuevos.' 'Gray'
 Show-Footer

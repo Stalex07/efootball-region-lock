@@ -106,73 +106,42 @@ Go to the **[latest release](https://github.com/Stalex07/efootball-region-lock/r
 Optional: check that the ZIP is the original. Open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v1.4.0.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v2.0.0.zip -Algorithm SHA256
 ```
 
 The result must match the **SHA-256** shown in the release notes.
 
-### 2. Open the menu
+### 2. Open the window
 
-Double-click **`Run.bat`**. Windows asks for administrator permission: click **Yes**. You will see this menu:
+Double-click **`Run.bat`**. Windows asks for administrator permission: click **Yes**. The eFootball Region Lock window opens:
 
-```text
-         _...----..._
-       .'  \  __  /  '.      )  )  )
-      /  ---\/  \/---  \
-     |      |    |      |    eFootball Region Lock
-      \  ---/\__/\---  /     Play on servers close to you
-       '._ /      \ _.'
-          '--....--'         Powered by @mrstalex
-  ---------------------------------------------------------------
+<p align="center"><img src="assets/window.png" alt="eFootball Region Lock window" width="100%"></p>
 
-  SERVERS / SERVIDORES
-  1. Simulate (measure only, change nothing)  / Simular
-  2. Apply (max 100 ms, 4 servers)            / Aplicar
-  3. Apply with custom settings               / Aplicar personalizado
-  4. Choose regions by hand                   / Elegir regiones a mano
+> If Windows shows "Windows protected your PC", it is because the file is not digitally signed and was downloaded from the internet. Only continue (**More info** → **Run anyway**) if you downloaded it from this repository's Releases page, ideally after checking its SHA-256. You can also open the `.ps1` files with Notepad and read every line first.
 
-  DURING A MATCH / DURANTE UN PARTIDO
-  5. Check current match server               / Revisar partido actual
-  6. Live monitor (ping, jitter, loss)        / Monitor en vivo
+The top right corner always shows whether rules are active right now.
 
-  OTHER / OTROS
-  7. Match history                            / Historial de partidos
-  8. Status                                   / Estado
-  9. Remove all rules                         / Quitar todo
-  0. Exit                                     / Salir
-```
+### 3. Measure the servers
 
-> If Windows shows "Windows protected your PC", it is because the file is not digitally signed and was downloaded from the internet. Only continue (**More info** → **Run anyway**) if you downloaded it from this repository's Releases page, ideally after checking its SHA-256. You can also open `eFootball-RegionLock.ps1` with Notepad and read every line first.
+Press **1. Measure servers**. The tool finds your game, measures the latency to about 85 server regions and 75 Amazon Local Zones (3-4 minutes, with a progress bar) and fills the list, closest first. **Nothing is changed yet.**
 
-### 3. Simulate first (option 1)
+- **Ticked** (green) = the game may use that server. **Unticked** (grey) = it will be blocked.
+- The automatic choice keeps the servers under **Max ping** (100 ms), at most **Max servers** (4), plus the nearby Amazon Local Zones such as Lima. Change the two numbers and the ticks update at once.
+- You can also tick or untick any server by hand. **Automatic choice** puts the ticks back.
+- Servers marked **Always open** (game services, servers that do not reply) cannot be blocked.
 
-Press **1**. The tool finds your game, measures the latency to about 85 server regions and 75 Amazon Local Zones (3-4 minutes) and shows a table with the estimated latency, jitter and stability of each region, and what would be **kept** or **blocked**. **Nothing is changed yet.**
+### 4. Apply
 
-Example for a player in Lima, Peru:
-
-```text
-Match servers you will keep:
-  Amazon  sa-west-1                                 38 ms
-  Google  southamerica-west1       Santiago         40 ms
-  Amazon  sa-east-1                Sao Paulo        81 ms
-  Google  southamerica-east1       Sao Paulo        85 ms
-
-Regions to block: 72  |  IP ranges: 3966
-```
-
-### 4. Apply (option 2, 3 or 4)
-
-- **2** keeps the regions under **100 ms**, at most **4**.
-- **3** asks you for the limits, for example **80** ms and **3** servers. Only whole numbers in the allowed range are accepted.
-- **4** lets you choose the regions yourself. The automatic suggestion comes pre-selected; type the numbers of the regions you want to switch on or off (for example `3 7 12`) and press Enter when you are done.
-
-The tool measures again, shows the table and asks for confirmation. Type **Y** (or **S**) and press Enter. When it says **Done**, the far servers are blocked.
+Press **2. Apply**. The window shows the servers that stay allowed and asks for confirmation. When it says **Done**, the far servers are blocked. Applying again later replaces the previous rules.
 
 ### 5. Play and check
 
-Play a few matches. During a match you can use the [match tools](#match-tools) (options **5** and **6**) to see which server you got and how good the connection is. Option **8. Status** shows the active rules at any time.
+Play a few matches. During a match you can open the **Current match** tab (see [match tools](#match-tools)) to see which server you got and how good the connection is.
 
-If you get connection errors or matchmaking takes much longer than usual, open the menu and choose **9. Remove all rules**. Everything goes back to normal immediately.
+If you get connection errors or matchmaking takes much longer than usual, press **Remove rules**. Everything goes back to normal immediately.
+
+> [!TIP]
+> Prefer the classic text menu? Double-click **`Run-Console.bat`**. It has the same options as before (simulate, apply, custom settings, choose by hand, match tools, history, status, remove).
 
 ## What to expect
 
@@ -193,13 +162,13 @@ Quick check of your side before blaming the opponent:
 
 ## Match tools
 
-Use these **while a match is being played** (not in the menus). Alt+Tab out of the game, pick the option, then go back.
+They are in the **Current match** and **History** tabs of the window (options 5, 6 and 7 of `Run-Console.bat`). Use them **while a match is being played** (not in the menus): Alt+Tab out of the game, press the button, then go back.
 
-| Option | What it shows |
+| Button | What it shows |
 |---|---|
-| **5. Check current match server** | Which server the match is using: cloud (Google or Amazon), region and city, plus **ping, jitter, packet loss** and a quality rating. If the address is not in the Google or Amazon lists, it tells you the match is probably **peer-to-peer** (directly with the other player). |
-| **6. Live monitor** | Finds the match server, then shows one line that updates every second with ping, median, jitter, loss and quality. Press any key to stop. |
-| **7. Match history** | Every check and monitor session is saved on your PC, so over time you can see which servers give you the best matches. |
+| **Check current match** | Which server the match is using: cloud (Google or Amazon), region and city, plus **ping, jitter, packet loss** and a quality rating. If the address is not in the Google or Amazon lists, it tells you the match is probably **peer-to-peer** (directly with the other player). |
+| **Live monitor** | Finds the match server, then updates the card every second with ping, jitter, loss and quality. Press **Stop monitor** when you are done. |
+| **History** tab | Every check and monitor session is saved on your PC, so over time you can see which servers give you the best matches. |
 
 Example:
 
@@ -304,18 +273,18 @@ Run these from an **administrator** PowerShell in the tool's folder. `DryRun`, `
 - **IPv6:** IPv6 ranges are blocked too, but the tool has not yet been tested on a real IPv6-only connection.
 - **Microsoft Store / Xbox app version is experimental.** The tool looks for the game in the `XboxGames` folders and also adds a rule bound to the Store package. Feedback is welcome.
 - **Re-run it every few weeks.** Google and Amazon add new IP ranges over time. Applying again replaces the previous rules.
-- **Match tools:** they need Windows 10 version 2004 or newer and administrator rights. Some servers ignore ping, so the card can show "no reply". Amazon edge addresses (`166.117.x.x`) are anycast, so their exact city cannot be shown. "Peer-to-peer" means the address is not in the Google or Amazon lists: usually the other player, but it could also be another provider. The tools look at IPv4 traffic only.
+- **Match tools:** they need Windows 10 version 2004 or newer and administrator rights. Some game servers ignore ping (for example in the Lima Local Zone): then another server in the same zone is pinged and the ping is shown as "estimated". Only if no server there answers does the card show "no reply". Amazon edge addresses (`166.117.x.x`) are anycast, so their exact city cannot be shown. "Peer-to-peer" means the address is not in the Google or Amazon lists: usually the other player, but it could also be another provider. The tools look at IPv4 traffic only.
 - Konami does not document how server selection works, and its terms neither allow nor forbid firewall rules on your own PC.
 
 ## Uninstall
 
-Open `Run.bat` → **9. Remove all rules**, or run as administrator:
+Open `Run.bat` → **Remove rules** (or `Run-Console.bat` → **9. Remove all rules**), or run as administrator:
 
 ```powershell
 Remove-NetFirewallRule -Group "eFootball Region Lock"
 ```
 
-Every rule belongs to the firewall group `eFootball Region Lock`. The menu option only removes rules that carry the tool's own name and description, so rules created by anyone else are never touched.
+Every rule belongs to the firewall group `eFootball Region Lock`. The button and the menu option only remove rules that carry the tool's own name and description, so rules created by anyone else are never touched.
 
 To also delete the match history, remove the folder `%LOCALAPPDATA%\eFootball Region Lock`.
 

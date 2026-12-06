@@ -106,73 +106,42 @@ Entra en la **[última versión](https://github.com/Stalex07/efootball-region-lo
 Opcional: comprueba que el ZIP es el original. Abre PowerShell en tu carpeta de Descargas y ejecuta:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v1.4.0.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v2.0.0.zip -Algorithm SHA256
 ```
 
 El resultado tiene que coincidir con el **SHA-256** que aparece en las notas de la versión.
 
-### 2. Abrir el menú
+### 2. Abrir la ventana
 
-Haz doble clic en **`Run.bat`**. Windows te pide permiso de administrador: pulsa **Sí**. Verás este menú:
+Haz doble clic en **`Run.bat`**. Windows te pide permiso de administrador: pulsa **Sí**. Se abre la ventana de eFootball Region Lock:
 
-```text
-         _...----..._
-       .'  \  __  /  '.      )  )  )
-      /  ---\/  \/---  \
-     |      |    |      |    eFootball Region Lock
-      \  ---/\__/\---  /     Play on servers close to you
-       '._ /      \ _.'
-          '--....--'         Powered by @mrstalex
-  ---------------------------------------------------------------
+<p align="center"><img src="assets/window.png" alt="Ventana de eFootball Region Lock" width="100%"></p>
 
-  SERVERS / SERVIDORES
-  1. Simulate (measure only, change nothing)  / Simular
-  2. Apply (max 100 ms, 4 servers)            / Aplicar
-  3. Apply with custom settings               / Aplicar personalizado
-  4. Choose regions by hand                   / Elegir regiones a mano
+> Si Windows muestra "Windows protegió su PC", es porque el archivo no tiene firma digital y se descargó de internet. Continúa (**Más información** → **Ejecutar de todas formas**) solo si lo descargaste desde la página de Releases de este repositorio, idealmente después de comprobar su SHA-256. También puedes abrir los archivos `.ps1` con el Bloc de notas y leer cada línea antes.
 
-  DURING A MATCH / DURANTE UN PARTIDO
-  5. Check current match server               / Revisar partido actual
-  6. Live monitor (ping, jitter, loss)        / Monitor en vivo
+Arriba a la derecha siempre ves si hay reglas activas en este momento.
 
-  OTHER / OTROS
-  7. Match history                            / Historial de partidos
-  8. Status                                   / Estado
-  9. Remove all rules                         / Quitar todo
-  0. Exit                                     / Salir
-```
+### 3. Medir los servidores
 
-> Si Windows muestra "Windows protegió su PC", es porque el archivo no tiene firma digital y se descargó de internet. Continúa (**Más información** → **Ejecutar de todas formas**) solo si lo descargaste desde la página de Releases de este repositorio, idealmente después de comprobar su SHA-256. También puedes abrir `eFootball-RegionLock.ps1` con el Bloc de notas y leer cada línea antes.
+Pulsa **1. Medir servidores**. La herramienta encuentra tu juego, mide la latencia a unas 85 regiones de servidores y 75 Local Zones de Amazon (3-4 minutos, con barra de progreso) y llena la lista, de más cercano a más lejano. **Todavía no cambia nada.**
 
-### 3. Primero simula (opción 1)
+- **Marcado** (verde) = el juego puede usar ese servidor. **Sin marcar** (gris) = se bloqueará.
+- La elección automática mantiene los servidores por debajo del **Ping máximo** (100 ms), como máximo **Máx. servidores** (4), más las Local Zones de Amazon cercanas, como Lima. Cambia esos dos números y las marcas se actualizan al instante.
+- También puedes marcar o desmarcar cualquier servidor a mano. **Elección automática** vuelve a poner las marcas sugeridas.
+- Los servidores con **Siempre abierta** (servicios del juego, servidores que no responden) no se pueden bloquear.
 
-Pulsa **1**. La herramienta encuentra tu juego, mide la latencia a unas 85 regiones de servidores y 75 Local Zones de Amazon (3-4 minutos) y muestra una tabla con la latencia estimada, el jitter y la estabilidad de cada región, y lo que se **mantiene** o se **bloquearía**. **Todavía no cambia nada.**
+### 4. Aplicar
 
-Ejemplo para un jugador en Lima, Perú:
-
-```text
-Servidores de partido que se mantienen:
-  Amazon  sa-west-1                                 38 ms
-  Google  southamerica-west1       Santiago         40 ms
-  Amazon  sa-east-1                Sao Paulo        81 ms
-  Google  southamerica-east1       Sao Paulo        85 ms
-
-Regiones a bloquear: 72  |  Rangos de IP: 3966
-```
-
-### 4. Aplicar (opción 2, 3 o 4)
-
-- **2** mantiene las regiones con menos de **100 ms**, máximo **4**.
-- **3** te pide los límites, por ejemplo **80** ms y **3** servidores. Solo acepta números enteros dentro del rango permitido.
-- **4** te deja elegir las regiones tú mismo. La sugerencia automática viene marcada; escribe los números de las regiones que quieras activar o desactivar (por ejemplo `3 7 12`) y pulsa Enter cuando termines.
-
-La herramienta vuelve a medir, muestra la tabla y pide confirmación. Escribe **S** y pulsa Enter. Cuando diga **Listo**, los servidores lejanos quedan bloqueados.
+Pulsa **2. Aplicar**. La ventana te muestra los servidores que quedan permitidos y pide confirmación. Cuando diga **Listo**, los servidores lejanos quedan bloqueados. Si vuelves a aplicar más adelante, se reemplazan las reglas anteriores.
 
 ### 5. Jugar y comprobar
 
-Juega unos partidos. Durante un partido puedes usar las [herramientas de partido](#herramientas-de-partido) (opciones **5** y **6**) para ver en qué servidor te tocó y qué tan buena es la conexión. La opción **8. Estado** te muestra las reglas activas en cualquier momento.
+Juega unos partidos. Durante un partido puedes abrir la pestaña **Partido actual** (mira las [herramientas de partido](#herramientas-de-partido)) para ver en qué servidor te tocó y qué tan buena es la conexión.
 
-Si te salen errores de conexión o tarda mucho más de lo normal en emparejar, abre el menú y elige **9. Quitar todo**. Todo vuelve a la normalidad al instante.
+Si te salen errores de conexión o tarda mucho más de lo normal en emparejar, pulsa **Quitar reglas**. Todo vuelve a la normalidad al instante.
+
+> [!TIP]
+> ¿Prefieres el menú de texto clásico? Haz doble clic en **`Run-Console.bat`**. Tiene las mismas opciones de siempre (simular, aplicar, ajustes personalizados, elegir a mano, herramientas de partido, historial, estado, quitar).
 
 ## Qué esperar
 
@@ -193,13 +162,13 @@ Revisa tu lado antes de culpar al rival:
 
 ## Herramientas de partido
 
-Úsalas **mientras se juega un partido** (no en los menús). Sal del juego con Alt+Tab, elige la opción y vuelve.
+Están en las pestañas **Partido actual** e **Historial** de la ventana (opciones 5, 6 y 7 de `Run-Console.bat`). Úsalas **mientras se juega un partido** (no en los menús): sal del juego con Alt+Tab, pulsa el botón y vuelve.
 
-| Opción | Qué muestra |
+| Botón | Qué muestra |
 |---|---|
-| **5. Revisar partido actual** | En qué servidor se juega el partido: nube (Google o Amazon), región y ciudad, más **ping, jitter, pérdida de paquetes** y una calificación de calidad. Si la dirección no está en las listas de Google ni de Amazon, te avisa de que el partido probablemente es **peer-to-peer** (directo con el otro jugador). |
-| **6. Monitor en vivo** | Encuentra el servidor del partido y muestra una línea que se actualiza cada segundo con ping, mediana, jitter, pérdida y calidad. Pulsa cualquier tecla para parar. |
-| **7. Historial de partidos** | Cada revisión y cada sesión del monitor se guardan en tu PC, para que con el tiempo veas qué servidores te dan mejores partidos. |
+| **Revisar partido actual** | En qué servidor se juega el partido: nube (Google o Amazon), región y ciudad, más **ping, jitter, pérdida de paquetes** y una calificación de calidad. Si la dirección no está en las listas de Google ni de Amazon, te avisa de que el partido probablemente es **peer-to-peer** (directo con el otro jugador). |
+| **Monitor en vivo** | Encuentra el servidor del partido y actualiza la tarjeta cada segundo con ping, jitter, pérdida y calidad. Pulsa **Detener monitor** cuando termines. |
+| Pestaña **Historial** | Cada revisión y cada sesión del monitor se guardan en tu PC, para que con el tiempo veas qué servidores te dan mejores partidos. |
 
 Ejemplo:
 
@@ -304,18 +273,18 @@ Ejecútalos en PowerShell **como administrador**, dentro de la carpeta de la her
 - **IPv6:** también se bloquean los rangos IPv6, pero todavía no se ha probado en una conexión real solo IPv6.
 - **La versión de Microsoft Store / app de Xbox es experimental.** La herramienta busca el juego en las carpetas `XboxGames` y además crea una regla ligada al paquete de la Store. Se agradecen los comentarios.
 - **Vuelve a ejecutarlo cada pocas semanas.** Google y Amazon agregan rangos de IP nuevos. Aplicar otra vez reemplaza las reglas anteriores.
-- **Herramientas de partido:** necesitan Windows 10 versión 2004 o superior y permisos de administrador. Algunos servidores ignoran el ping, así que puede salir "sin respuesta". Las direcciones edge de Amazon (`166.117.x.x`) son anycast, así que no se puede mostrar su ciudad exacta. "Peer-to-peer" significa que la dirección no está en las listas de Google ni de Amazon: normalmente es el otro jugador, pero podría ser otro proveedor. Solo observan tráfico IPv4.
+- **Herramientas de partido:** necesitan Windows 10 versión 2004 o superior y permisos de administrador. Algunos servidores de partido ignoran el ping (por ejemplo, en la Local Zone de Lima): entonces se hace ping a otro servidor de la misma zona y el ping se muestra como "estimado". Solo si ningún servidor de ahí responde sale "sin respuesta". Las direcciones edge de Amazon (`166.117.x.x`) son anycast, así que no se puede mostrar su ciudad exacta. "Peer-to-peer" significa que la dirección no está en las listas de Google ni de Amazon: normalmente es el otro jugador, pero podría ser otro proveedor. Solo observan tráfico IPv4.
 - Konami no explica cómo elige los servidores, y sus términos ni permiten ni prohíben reglas de firewall en tu propio PC.
 
 ## Desinstalar
 
-Abre `Run.bat` → **9. Quitar todo**, o ejecuta como administrador:
+Abre `Run.bat` → **Quitar reglas** (o `Run-Console.bat` → **9. Quitar todo**), o ejecuta como administrador:
 
 ```powershell
 Remove-NetFirewallRule -Group "eFootball Region Lock"
 ```
 
-Todas las reglas están en el grupo de firewall `eFootball Region Lock`. La opción del menú solo borra las reglas que llevan el nombre y la descripción propios de la herramienta, así que nunca toca reglas creadas por otra persona.
+Todas las reglas están en el grupo de firewall `eFootball Region Lock`. El botón y la opción del menú solo borran las reglas que llevan el nombre y la descripción propios de la herramienta, así que nunca toca reglas creadas por otra persona.
 
 Para borrar también el historial de partidos, elimina la carpeta `%LOCALAPPDATA%\eFootball Region Lock`.
 
