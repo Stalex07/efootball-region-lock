@@ -9,8 +9,9 @@
     and to every Amazon Local Zone (small AWS sites in cities such as Lima),
     keeps the closest ones and blocks the rest in Windows Firewall.
 
-    The rules apply ONLY to eFootball.exe and ONLY to outbound UDP traffic
-    (the match traffic). Login, menus, the store and every other program on
+    The rules apply ONLY to eFootball.exe and ONLY to outbound traffic to the
+    far-away servers, both UDP and TCP (when UDP is blocked the game falls back to TCP,
+    so both are needed). Login, menus, the store and every other program on
     your PC keep working normally.
 
     It also includes match tools: check which server the current match uses
@@ -110,7 +111,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$ToolVersion  = '2.0.0'
+$ToolVersion  = '2.0.1'
 $Credit       = 'Powered by @mrstalex'
 $RuleGroup    = 'eFootball Region Lock'
 $RuleTag      = 'Created by eFootball Region Lock'   # every rule we create starts its description with this
@@ -592,8 +593,14 @@ function Find-Cloud([string]$Ip, $Table) {
 # ---------------------------------------------------------------- match detection (pktmon)
 
 function Get-GamePorts([int]$ProcessId) {
-    @(Get-NetUDPEndpoint -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
-        Where-Object { $_.LocalPort -gt 0 } | Select-Object -ExpandProperty LocalPort | Sort-Object -Unique)
+    # UDP ports plus the local ports of TCP connections: the game falls back to TCP when it
+    # cannot reach a match server over UDP, so the match can be on either.
+    $udp = @(Get-NetUDPEndpoint -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalPort -gt 0 } | Select-Object -ExpandProperty LocalPort)
+    $tcp = @(Get-NetTCPConnection -OwningProcess $ProcessId -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalPort -gt 0 -and $_.State -eq 'Established' -and (Test-PublicIPv4 ([string]$_.RemoteAddress)) } |
+        Select-Object -ExpandProperty LocalPort)
+    @($udp + $tcp | Sort-Object -Unique)
 }
 
 function Invoke-Pktmon([string[]]$Arguments) {
@@ -611,7 +618,7 @@ function Invoke-Pktmon([string[]]$Arguments) {
 }
 
 function Invoke-PktmonCapture([int[]]$Ports, [int]$Seconds) {
-    # Captures only packet HEADERS (first 128 bytes) of UDP traffic on the game's ports,
+    # Captures only packet HEADERS (first 128 bytes) of UDP and TCP traffic on the game's ports,
     # using pktmon, the packet monitor built into Windows. Nothing is changed or delayed.
     $work = Join-Path $env:TEMP ("efrl-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work -Force | Out-Null
@@ -623,7 +630,7 @@ function Invoke-PktmonCapture([int[]]$Ports, [int]$Seconds) {
         $i = 0
         foreach ($port in ($Ports | Select-Object -First 16)) {
             $i++
-            $code = Invoke-Pktmon @('filter', 'add', ("efrl" + $i), '-t', 'UDP', '-p', [string]$port)
+            $code = Invoke-Pktmon @('filter', 'add', ("efrl" + $i), '-p', [string]$port)
             if ($code -ne 0) { throw "pktmon filter add failed (code $code)" }
         }
         $code = Invoke-Pktmon @('start', '--capture', '--comp', 'nics', '--pkt-size', '128', '--file-name', $etl)
@@ -650,7 +657,9 @@ function Get-RemoteCounts([string[]]$Lines, [int[]]$Ports) {
         $src = $m.Groups[1].Value; $sport = [int]$m.Groups[2].Value
         $dst = $m.Groups[3].Value; $dport = [int]$m.Groups[4].Value
         $remote = $null
-        if ($Ports -contains $sport) { $remote = $dst } elseif ($Ports -contains $dport) { $remote = $src }
+        if ($Ports -contains $sport) { $remote = $dst; $rport = $dport } elseif ($Ports -contains $dport) { $remote = $src; $rport = $sport }
+        # Web traffic (store, news, login) is never the match.
+        if ($rport -eq 443 -or $rport -eq 80) { continue }
         if (-not $remote -or -not (Test-PublicIPv4 $remote)) { continue }
         if ($counts.ContainsKey($remote)) { $counts[$remote]++ } else { $counts[$remote] = 1 }
     }
@@ -658,7 +667,7 @@ function Get-RemoteCounts([string[]]$Lines, [int[]]$Ports) {
 }
 
 function Find-MatchPeer {
-    # Returns @{ Ip; Packets; ProcessId } for the busiest public UDP peer of the game, or $null.
+    # Returns @{ Ip; Packets; ProcessId } for the busiest public peer of the game (UDP or TCP), or $null.
     $proc = Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $proc) {
         Say "$ProcessName is not running. Open the game and start (or join) a match first." `
@@ -1109,14 +1118,17 @@ function Install-ToolRules($Targets, [string[]]$RangeList, $Kept, [string]$ModeN
     $newNames = New-Object System.Collections.Generic.List[string]
     try {
         foreach ($target in $Targets) {
+          foreach ($proto in 'UDP', 'TCP') {
+            $suffix = ''; if ($proto -eq 'TCP') { $suffix = ' TCP' }
             $part = 0
             for ($i = 0; $i -lt $RangeList.Count; $i += $ChunkSize) {
                 $part++
                 $chunk = $RangeList[$i..([Math]::Min($i + $ChunkSize - 1, $RangeList.Count - 1))]
-                $rule = New-NetFirewallRule -DisplayName "$RuleGroup #$part" -Group $RuleGroup -Description $description `
-                    -Direction Outbound -Action Block -Protocol UDP -RemoteAddress $chunk @target
+                $rule = New-NetFirewallRule -DisplayName "$RuleGroup #$part$suffix" -Group $RuleGroup -Description $description `
+                    -Direction Outbound -Action Block -Protocol $proto -RemoteAddress $chunk @target
                 $newNames.Add($rule.Name)
             }
+          }
         }
     } catch {
         foreach ($n in $newNames) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
@@ -1329,8 +1341,8 @@ if ($res.Replaced -gt 0) {
 }
 
 Write-Host ''
-Say ("Done: {0} rule(s) created, only for eFootball and only for UDP." -f $res.Created) `
-    ("Listo: {0} regla(s) creadas, solo para eFootball y solo para UDP." -f $res.Created) 'Green'
+Say ("Done: {0} rule(s) created (UDP and TCP), only for eFootball. Restart the game so it drops old connections." -f $res.Created) `
+    ("Listo: {0} regla(s) creadas (UDP y TCP), solo para eFootball. Reinicia el juego para que corte las conexiones viejas." -f $res.Created) 'Green'
 Say 'To undo everything, run Run.bat and choose "Remove".' 'Para deshacerlo todo, abre Run.bat y elige "Quitar".' 'Green'
 Say 'Re-run it every few weeks: Google and Amazon add new IP ranges.' 'Vuelve a ejecutarlo cada pocas semanas: Google y Amazon agregan rangos nuevos.' 'Gray'
 Show-Footer

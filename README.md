@@ -69,10 +69,10 @@ eFootball's match servers run on **Google Cloud** and **Amazon Web Services**. B
 3. Measure latency       to every Google Cloud and AWS region (about 85) and every Amazon Local Zone
                           such as Lima (about 75), 5 samples each, 3-4 minutes
 4. Keep the closest      e.g. everything under 100 ms, up to 4 regions
-5. Block the rest        Windows Firewall, ONLY for eFootball, ONLY outbound UDP
+5. Block the rest        Windows Firewall, ONLY for eFootball, outbound UDP and TCP
 ```
 
-The rules affect **only** eFootball and **only** its match traffic (outbound UDP). Login, menus and the store keep working, and every other program on your PC (browser, Discord, Zoom, Steam...) is untouched.
+The rules affect **only** eFootball and **only** its outbound traffic to the far-away servers, both UDP and TCP (since v2.0.1: when UDP is blocked, the game falls back to TCP and plays the match there anyway). Login, menus and the store keep working, and every other program on your PC (browser, Discord, Zoom, Steam...) is untouched.
 
 How latency is measured:
 
@@ -106,7 +106,7 @@ Go to the **[latest release](https://github.com/Stalex07/efootball-region-lock/r
 Optional: check that the ZIP is the original. Open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v2.0.0.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v2.0.1.zip -Algorithm SHA256
 ```
 
 The result must match the **SHA-256** shown in the release notes.

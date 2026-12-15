@@ -509,8 +509,8 @@ $btnApply.add_Click({
     }
     $block = Get-BlockRanges $State.Lists $State.Results
     $list = ($kept | Select-Object -First 12 | ForEach-Object { "   - {0}  {1}  ({2} ms)" -f $_.Region, $_.Location, $_.Ping }) -join "`n"
-    $msg = (T "These servers stay allowed:`n`n{0}`n`n{1} regions ({2} IP ranges) will be blocked, only for eFootball and only for match traffic (UDP).`n`nApply?" `
-              "Estos servidores quedan permitidos:`n`n{0}`n`nSe bloquean {1} regiones ({2} rangos de IP), solo para eFootball y solo el trafico de partido (UDP).`n`nAplicar?") -f $list, $block.Regions, $block.Ranges.Count
+    $msg = (T "These servers stay allowed:`n`n{0}`n`n{1} regions ({2} IP ranges) will be blocked, only for eFootball (UDP and TCP).`n`nRestart the game afterwards.`n`nApply?" `
+              "Estos servidores quedan permitidos:`n`n{0}`n`nSe bloquean {1} regiones ({2} rangos de IP), solo para eFootball (UDP y TCP).`n`nDespues reinicia el juego.`n`nAplicar?") -f $list, $block.Regions, $block.Ranges.Count
     if (Get-Process -Name 'eFootball' -ErrorAction SilentlyContinue) {
         $msg = (T "eFootball is running. Do NOT apply this during a match: stay in the menus.`n`n" "eFootball esta abierto. NO lo apliques durante un partido: quedate en los menus.`n`n") + $msg
     }
@@ -527,7 +527,7 @@ $btnApply.add_Click({
             Show-Error ((T "Could not create the firewall rules: {0}`n`nThe partial changes were undone. Your previous rules (if any) were kept." "No se pudieron crear las reglas de firewall: {0}`n`nSe deshicieron los cambios a medias. Tus reglas anteriores (si las habia) se mantienen.") -f $err.Message)
         } else {
             $statusText.ForeColor = $Col.Green
-            $statusText.Text = (T ("Done: {0} rule(s) created. Re-run it every few weeks: Google and Amazon add new IP ranges." -f $r.Created) ("Listo: {0} regla(s) creadas. Vuelve a hacerlo cada pocas semanas: Google y Amazon agregan rangos nuevos." -f $r.Created))
+            $statusText.Text = (T ("Done: {0} rule(s) created. Restart eFootball now. Re-run it every few weeks: Google and Amazon add new IP ranges." -f $r.Created) ("Listo: {0} regla(s) creadas. Reinicia eFootball ahora. Vuelve a hacerlo cada pocas semanas: Google y Amazon agregan rangos nuevos." -f $r.Created))
         }
         Update-RulesStatus
     }
