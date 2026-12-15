@@ -312,7 +312,8 @@ $histBar = New-Object Windows.Forms.FlowLayoutPanel
 $histBar.Dock = 'Top'; $histBar.Height = 44; $histBar.Padding = New-Object Windows.Forms.Padding(0, 4, 0, 0)
 $btnHistRefresh = New-Button (T 'Refresh' 'Actualizar') $Col.Panel $Col.Text
 $btnHistFolder = New-Button (T 'Open folder' 'Abrir carpeta') $Col.Panel $Col.Text
-$histBar.Controls.AddRange(@($btnHistRefresh, $btnHistFolder))
+$btnHistClear = New-Button (T 'Delete history' 'Borrar historial') $Col.Panel $Col.Red
+$histBar.Controls.AddRange(@($btnHistRefresh, $btnHistFolder, $btnHistClear))
 $histGrid = New-Grid
 Add-Column $histGrid 'Date' (T 'Date' 'Fecha') 16
 Add-Column $histGrid 'Type' (T 'Type' 'Tipo') 9
@@ -474,32 +475,62 @@ $btnMeasure.add_Click({
         $lists = Get-CloudLists
         if (-not $lists) { throw ((T 'Could not download the official IP lists from Google and Amazon. Check your internet connection.' 'No se pudieron descargar las listas oficiales de IP de Google y Amazon. Revisa tu conexion a internet.')) }
         $todo = @(Get-MeasureTargets $lists)
-        $results = New-Object System.Collections.Generic.List[object]
-        $done = 0
-        foreach ($t in $todo) {
-            $done++
-            $Sync.Progress = @{ Done = $done; Total = $todo.Count; Label = (Get-TargetLabel $t) }
-            $results.Add((Measure-Target $t))
+        $results = Measure-AllTargets $todo {
+            param($Done, $Total, $Label)
+            $Sync.Progress = @{ Done = $Done; Total = $Total; Label = $Label }
         }
-        [pscustomobject]@{ Game = $game; Lists = $lists; Results = $results }
+        Save-Measurement $results
+        [pscustomobject]@{ Game = $game; Lists = $lists; Results = $results; Saved = $null }
     } -OnDone {
         param($r, $err, $msgs)
         $Sync.Progress = $null
         Set-Busy $false
         if ($err) { $statusText.Text = ''; Show-Error $err.Message; return }
-        $State.Game = $r.Game; $State.Lists = $r.Lists; $State.Results = @($r.Results | ForEach-Object { $_ })
-        Show-Results
-        if ($r.Game.Targets.Count -eq 0) {
-            $statusText.Text = (T 'eFootball was not found (Steam / Xbox app), so rules cannot be applied. Use Run-Console.bat with -GamePath.' 'No se encontro eFootball (Steam / app de Xbox), asi que no se pueden aplicar reglas. Usa la consola con -GamePath.')
-            $statusText.ForeColor = $Col.Yellow
-        } else {
-            $statusText.Text = (T ("Measured {0} servers. Nothing has been changed yet: check the list and press Apply." -f $r.Results.Count) ("Se midieron {0} servidores. Todavia no se cambio nada: revisa la lista y pulsa Aplicar." -f $r.Results.Count))
-            $statusText.ForeColor = $Col.Dim
-        }
-        $hint.Text = (T 'Ticked = the game may use it. Unticked = blocked. Tick or untick any server, or change the limits for an automatic choice.' `
-                        'Marcado = el juego puede usarlo. Sin marcar = bloqueado. Marca o desmarca servidores, o cambia los limites para una eleccion automatica.')
+        Show-Measured $r
     }
 })
+
+function Show-Measured($r) {
+    # Shared by a fresh measurement and by the saved one loaded when the window opens.
+    $State.Game = $r.Game; $State.Lists = $r.Lists; $State.Results = @($r.Results | ForEach-Object { $_ })
+    Show-Results
+    if ($r.Game.Targets.Count -eq 0) {
+        $statusText.Text = (T 'eFootball was not found (Steam / Xbox app), so rules cannot be applied. Use Run-Console.bat with -GamePath.' 'No se encontro eFootball (Steam / app de Xbox), asi que no se pueden aplicar reglas. Usa la consola con -GamePath.')
+        $statusText.ForeColor = $Col.Yellow
+    } elseif ($r.Saved) {
+        $mins = [int][math]::Floor(((Get-Date) - $r.Saved).TotalMinutes)
+        $ago = $(if ($mins -lt 60) { (T '{0} min ago' 'hace {0} min') -f $mins } else { (T '{0} h ago' 'hace {0} h') -f [int][math]::Floor($mins / 60) })
+        $statusText.Text = (T "Showing your last measurement ({0}). Press Apply, or Measure servers to measure again." "Mostrando tu ultima medicion ({0}). Pulsa Aplicar, o Medir servidores para medir de nuevo.") -f $ago
+        $statusText.ForeColor = $Col.Dim
+    } else {
+        $statusText.Text = (T ("Measured {0} servers. Nothing has been changed yet: check the list and press Apply." -f $r.Results.Count) ("Se midieron {0} servidores. Todavia no se cambio nada: revisa la lista y pulsa Aplicar." -f $r.Results.Count))
+        $statusText.ForeColor = $Col.Dim
+    }
+    if (-not $IsAdmin) { return }
+    $hint.ForeColor = $Col.Dim
+    $hint.Text = (T 'Ticked = the game may use it. Unticked = blocked. Tick or untick any server, or change the limits for an automatic choice.' `
+                    'Marcado = el juego puede usarlo. Sin marcar = bloqueado. Marca o desmarca servidores, o cambia los limites para una eleccion automatica.')
+}
+
+function Open-SavedMeasurement {
+    # If there is a recent measurement (last 24 h), show it at once: only the game and the
+    # official IP lists are loaded again (a few seconds), so Apply works without measuring.
+    $saved = Get-SavedMeasurement 24
+    if (-not $saved) { return $false }
+    Set-Busy $true (T 'Loading your last measurement...' 'Cargando tu ultima medicion...')
+    Start-Work -Params @{ SavedResults = $saved.Results; SavedDate = $saved.Date } -Work {
+        $game = Get-GameTargets $null
+        $lists = Get-CloudLists
+        if (-not $lists) { throw ((T 'Could not download the official IP lists from Google and Amazon. Check your internet connection.' 'No se pudieron descargar las listas oficiales de IP de Google y Amazon. Revisa tu conexion a internet.')) }
+        [pscustomobject]@{ Game = $game; Lists = $lists; Results = $SavedResults; Saved = $SavedDate }
+    } -OnDone {
+        param($r, $err, $msgs)
+        Set-Busy $false
+        if ($err) { $statusText.Text = ''; Show-Error $err.Message; return }
+        Show-Measured $r
+    }
+    $true
+}
 
 $btnApply.add_Click({
     $kept = @($State.Results | Where-Object { -not $_.Blocked -and -not (Test-AlwaysOpen $_) } | Sort-Object Ping)
@@ -704,6 +735,18 @@ function Update-History {
     $histSummary.Text = (T 'Most played servers:  ' 'Servidores mas jugados:  ') + ($lines -join '   ·   ')
 }
 $btnHistRefresh.add_Click({ Update-History })
+$btnHistClear.add_Click({
+    if (-not (Test-Path -LiteralPath $HistoryFile)) { Update-History; return }
+    $n = @(Import-Csv -LiteralPath $HistoryFile).Count
+    $q = (T "Delete your match history ({0} matches)? This cannot be undone." "Borrar tu historial de partidos ({0} partidos)? No se puede deshacer.") -f $n
+    if ([Windows.Forms.MessageBox]::Show($q, 'eFootball Region Lock', 'YesNo', 'Warning') -ne 'Yes') { return }
+    try {
+        Remove-Item -LiteralPath $HistoryFile -Force
+        $statusText.ForeColor = $Col.Dim
+        $statusText.Text = (T 'Match history deleted.' 'Historial de partidos borrado.')
+    } catch { Show-Error $_.Exception.Message }
+    Update-History
+})
 $btnHistFolder.add_Click({
     if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
     Start-Process explorer.exe $DataDir
@@ -735,11 +778,12 @@ $form.add_Shown({
     Update-RulesStatus
     Update-Buttons
     if ($IsAdmin) {
-        $hint.Text = (T 'Press "Measure servers" to start (about 3-4 minutes). Nothing changes until you press Apply.' 'Pulsa "Medir servidores" para empezar (3-4 minutos aprox.). No cambia nada hasta que pulses Aplicar.')
+        $hint.Text = (T 'Press "Measure servers" to start (under a minute). Nothing changes until you press Apply.' 'Pulsa "Medir servidores" para empezar (menos de un minuto). No cambia nada hasta que pulses Aplicar.')
     } else {
         $hint.ForeColor = $Col.Yellow
         $hint.Text = (T 'Opened without administrator rights: you can measure, but not apply rules. Open it with Run.bat.' 'Abierto sin permisos de administrador: puedes medir, pero no aplicar reglas. Abrelo con Run.bat.')
     }
+    [void](Open-SavedMeasurement)
 })
 
 $form.add_FormClosing({

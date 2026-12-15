@@ -67,7 +67,7 @@ eFootball's match servers run on **Google Cloud** and **Amazon Web Services**. B
 1. Find the game         Steam and the Xbox app (Microsoft Store) are detected automatically
 2. Download IP lists     official lists from Google and Amazon
 3. Measure latency       to every Google Cloud and AWS region (about 85) and every Amazon Local Zone
-                          such as Lima (about 75), 5 samples each, 3-4 minutes
+                          such as Lima (about 75), 5 samples each, several at a time: under a minute
 4. Keep the closest      e.g. everything under 100 ms, up to 4 regions
 5. Block the rest        Windows Firewall, ONLY for eFootball, outbound UDP and TCP
 ```
@@ -106,7 +106,7 @@ Go to the **[latest release](https://github.com/Stalex07/efootball-region-lock/r
 Optional: check that the ZIP is the original. Open PowerShell in your Downloads folder and run:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v2.0.1.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v2.0.2.zip -Algorithm SHA256
 ```
 
 The result must match the **SHA-256** shown in the release notes.
@@ -123,7 +123,7 @@ The top right corner always shows whether rules are active right now.
 
 ### 3. Measure the servers
 
-Press **1. Measure servers**. The tool finds your game, measures the latency to about 85 server regions and 75 Amazon Local Zones (3-4 minutes, with a progress bar) and fills the list, closest first. **Nothing is changed yet.**
+Press **1. Measure servers**. The tool finds your game, measures the latency to about 85 server regions and 75 Amazon Local Zones (under a minute, with a progress bar) and fills the list, closest first. **Nothing is changed yet.** The measurement is saved on your PC: when you open the window again within 24 hours, the list appears at once and you can apply without measuring.
 
 - **Ticked** (green) = the game may use that server. **Unticked** (grey) = it will be blocked.
 - The automatic choice keeps the servers under **Max ping** (100 ms), at most **Max servers** (4), plus the nearby Amazon Local Zones such as Lima. Change the two numbers and the ticks update at once.
@@ -286,7 +286,7 @@ Remove-NetFirewallRule -Group "eFootball Region Lock"
 
 Every rule belongs to the firewall group `eFootball Region Lock`. The button and the menu option only remove rules that carry the tool's own name and description, so rules created by anyone else are never touched.
 
-To also delete the match history, remove the folder `%LOCALAPPDATA%\eFootball Region Lock`.
+To delete the match history, press **Delete history** in the **History** tab. To delete everything the tool saved (history and last measurement), remove the folder `%LOCALAPPDATA%\eFootball Region Lock`.
 
 ## FAQ
 

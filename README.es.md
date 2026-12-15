@@ -67,7 +67,7 @@ Los servidores de partido de eFootball funcionan en **Google Cloud** y **Amazon 
 1. Busca el juego          detecta Steam y la app de Xbox (Microsoft Store) automáticamente
 2. Descarga las listas     listas oficiales de IP de Google y Amazon
 3. Mide la latencia        a cada región de Google Cloud y AWS (unas 85) y a cada Local Zone de Amazon
-                           como Lima (unas 75), 5 muestras cada una, 3-4 minutos
+                           como Lima (unas 75), 5 muestras cada una, varias a la vez: menos de un minuto
 4. Mantiene las cercanas   p. ej. todo lo que esté por debajo de 100 ms, hasta 4 regiones
 5. Bloquea el resto        Firewall de Windows, SOLO para eFootball, UDP y TCP de salida
 ```
@@ -106,7 +106,7 @@ Entra en la **[última versión](https://github.com/Stalex07/efootball-region-lo
 Opcional: comprueba que el ZIP es el original. Abre PowerShell en tu carpeta de Descargas y ejecuta:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v2.0.1.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v2.0.2.zip -Algorithm SHA256
 ```
 
 El resultado tiene que coincidir con el **SHA-256** que aparece en las notas de la versión.
@@ -123,7 +123,7 @@ Arriba a la derecha siempre ves si hay reglas activas en este momento.
 
 ### 3. Medir los servidores
 
-Pulsa **1. Medir servidores**. La herramienta encuentra tu juego, mide la latencia a unas 85 regiones de servidores y 75 Local Zones de Amazon (3-4 minutos, con barra de progreso) y llena la lista, de más cercano a más lejano. **Todavía no cambia nada.**
+Pulsa **1. Medir servidores**. La herramienta encuentra tu juego, mide la latencia a unas 85 regiones de servidores y 75 Local Zones de Amazon (menos de un minuto, con barra de progreso) y llena la lista, de más cercano a más lejano. **Todavía no cambia nada.** La medición se guarda en tu PC: si vuelves a abrir la ventana en menos de 24 horas, la lista aparece al instante y puedes aplicar sin volver a medir.
 
 - **Marcado** (verde) = el juego puede usar ese servidor. **Sin marcar** (gris) = se bloqueará.
 - La elección automática mantiene los servidores por debajo del **Ping máximo** (100 ms), como máximo **Máx. servidores** (4), más las Local Zones de Amazon cercanas, como Lima. Cambia esos dos números y las marcas se actualizan al instante.
@@ -286,7 +286,7 @@ Remove-NetFirewallRule -Group "eFootball Region Lock"
 
 Todas las reglas están en el grupo de firewall `eFootball Region Lock`. El botón y la opción del menú solo borran las reglas que llevan el nombre y la descripción propios de la herramienta, así que nunca toca reglas creadas por otra persona.
 
-Para borrar también el historial de partidos, elimina la carpeta `%LOCALAPPDATA%\eFootball Region Lock`.
+Para borrar el historial de partidos, pulsa **Borrar historial** en la pestaña **Historial**. Para borrar todo lo que guarda la herramienta (historial y última medición), elimina la carpeta `%LOCALAPPDATA%\eFootball Region Lock`.
 
 ## Preguntas frecuentes
 

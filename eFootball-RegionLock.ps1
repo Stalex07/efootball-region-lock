@@ -111,7 +111,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$ToolVersion  = '2.0.1'
+$ToolVersion  = '2.0.2'
 $Credit       = 'Powered by @mrstalex'
 $RuleGroup    = 'eFootball Region Lock'
 $RuleTag      = 'Created by eFootball Region Lock'   # every rule we create starts its description with this
@@ -142,6 +142,7 @@ $GcpNames = @{
 
 $DataDir      = Join-Path $env:LOCALAPPDATA 'eFootball Region Lock'
 $HistoryFile  = Join-Path $DataDir 'match-history.csv'
+$MeasurementFile = Join-Path $DataDir 'last-measurement.json'
 
 $AwsNames = @{
     'us-east-1' = 'N. Virginia'; 'us-east-2' = 'Ohio'; 'us-west-1' = 'N. California'; 'us-west-2' = 'Oregon'
@@ -1035,6 +1036,90 @@ function Measure-Target($Target) {
     New-Result $Target.Provider $Target.Region $Target.Location $stats $Target.IsZone
 }
 
+# Functions a parallel measuring runspace needs (it does not load the whole script).
+$MeasureFunctions = @('Measure-Target', 'Measure-GcpRegion', 'Measure-Tcp', 'Measure-AwsZone', 'Find-PingableAddress',
+                      'Get-ZoneProbeAddresses', 'ConvertTo-IPv4Number', 'Get-Stats', 'New-Result')
+
+function Measure-AllTargets($Targets, [scriptblock]$OnProgress) {
+    # Measures many servers at the same time instead of one by one: full regions 16 at once,
+    # Local Zones 2 at once (each zone already pings ~300 addresses in one burst; with more
+    # zones in parallel some far zones stop answering, with 2 none are lost). Each server still gets its own 5 samples.
+    # Results come back in the same order as $Targets.
+    $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    foreach ($name in $MeasureFunctions) {
+        $def = (Get-Command -Name $name -CommandType Function).Definition
+        $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry($name, $def)))
+    }
+    $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('GcpProbeServices', $GcpProbeServices, '')))
+    $list = @($Targets)
+    $results = New-Object 'object[]' $list.Count
+    $done = 0
+    foreach ($phase in @(@{ Zones = $false; Size = 16 }, @{ Zones = $true; Size = 2 })) {
+        $idx = @(for ($i = 0; $i -lt $list.Count; $i++) { if ([bool]$list[$i].IsZone -eq $phase.Zones) { $i } })
+        if ($idx.Count -eq 0) { continue }
+        $pool = [RunspaceFactory]::CreateRunspacePool($iss)
+        [void]$pool.SetMaxRunspaces($phase.Size)
+        $pool.Open()
+        try {
+            $jobs = @(foreach ($i in $idx) {
+                $ps = [PowerShell]::Create()
+                $ps.RunspacePool = $pool
+                [void]$ps.AddScript('param($T) Measure-Target $T').AddArgument($list[$i])
+                [pscustomobject]@{ Index = $i; Ps = $ps; Handle = $ps.BeginInvoke(); Done = $false }
+            })
+            $pending = $jobs.Count
+            while ($pending -gt 0) {
+                foreach ($j in $jobs) {
+                    if ($j.Done -or -not $j.Handle.IsCompleted) { continue }
+                    $j.Done = $true; $pending--
+                    $r = $null
+                    try { $out = $j.Ps.EndInvoke($j.Handle); if ($out.Count -gt 0) { $r = $out[$out.Count - 1] } } catch { }
+                    $t = $list[$j.Index]
+                    if (-not $r) { $r = New-Result $t.Provider $t.Region $t.Location $null $t.IsZone }
+                    $results[$j.Index] = $r
+                    $j.Ps.Dispose()
+                    $done++
+                    if ($OnProgress) { & $OnProgress $done $list.Count (Get-TargetLabel $t) }
+                }
+                if ($pending -gt 0) { Start-Sleep -Milliseconds 100 }
+            }
+        } finally {
+            $pool.Close(); $pool.Dispose()
+        }
+    }
+    ,$results
+}
+
+function Save-Measurement($Results) {
+    # Remembers the last measurement on this PC, so the window can show it again at once.
+    try {
+        if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
+        [pscustomobject]@{
+            Version = $ToolVersion
+            Date    = (Get-Date).ToString('o')
+            Results = @($Results | Select-Object Provider, Region, Location, Ping, Jitter, IsZone)
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $MeasurementFile -Encoding UTF8
+    } catch { }
+}
+
+function Get-SavedMeasurement([int]$MaxHours = 24) {
+    # The last measurement if it is recent enough, or $null.
+    if (-not (Test-Path -LiteralPath $MeasurementFile)) { return $null }
+    try {
+        $j = Get-Content -LiteralPath $MeasurementFile -Raw | ConvertFrom-Json
+        $date = [datetime]::Parse($j.Date, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+        if (((Get-Date) - $date).TotalHours -gt $MaxHours) { return $null }
+        $results = @($j.Results | ForEach-Object {
+            $ping = $null; if ($null -ne $_.Ping) { $ping = [int]$_.Ping }
+            $jit = $null; if ($null -ne $_.Jitter) { $jit = [int]$_.Jitter }
+            [pscustomobject]@{ Provider = $_.Provider; Region = $_.Region; Location = $_.Location; Ping = $ping; Jitter = $jit
+                               IsZone = [bool]$_.IsZone; Decision = ''; Blocked = $false }
+        })
+        if ($results.Count -eq 0) { return $null }
+        [pscustomobject]@{ Date = $date; Results = $results }
+    } catch { $null }
+}
+
 function Test-AlwaysOpen($Row) {
     # Regions that can never be blocked: no data, your AlwaysAllow list, or game services.
     ($null -eq $Row.Ping) -or ($AlwaysAllow -contains $Row.Region) -or ($Row.Provider -eq 'Amazon' -and $ProtectedAws -contains $Row.Region)
@@ -1249,16 +1334,14 @@ if (-not $lists) { Say 'Nothing was changed.' 'No se cambio nada.' 'Red'; exit 1
 # --- measure
 $todo = @(Get-MeasureTargets $lists)
 $zoneCount = @($todo | Where-Object { $_.IsZone }).Count
-Say ("Measuring latency to {0} regions and {1} Amazon Local Zones, 5 samples each (about 3-4 minutes)..." -f ($todo.Count - $zoneCount), $zoneCount) `
-    ("Midiendo la latencia a {0} regiones y {1} Local Zones de Amazon, 5 muestras cada una (3-4 minutos aprox.)..." -f ($todo.Count - $zoneCount), $zoneCount)
-$results = New-Object System.Collections.Generic.List[object]
-$done = 0
-foreach ($t in $todo) {
-    $done++
-    Write-Progress -Activity 'eFootball Region Lock' -Status (Get-TargetLabel $t) -PercentComplete ([int](100 * $done / $todo.Count))
-    $results.Add((Measure-Target $t))
+Say ("Measuring latency to {0} regions and {1} Amazon Local Zones, 5 samples each, several at a time (under a minute)..." -f ($todo.Count - $zoneCount), $zoneCount) `
+    ("Midiendo la latencia a {0} regiones y {1} Local Zones de Amazon, 5 muestras cada una, varias a la vez (menos de un minuto)..." -f ($todo.Count - $zoneCount), $zoneCount)
+$results = Measure-AllTargets $todo {
+    param($Done, $Total, $Label)
+    Write-Progress -Activity 'eFootball Region Lock' -Status $Label -PercentComplete ([int](100 * $Done / $Total))
 }
 Write-Progress -Activity 'eFootball Region Lock' -Completed
+Save-Measurement $results
 
 # --- decide (automatic)
 $allowedKeys = Get-AutoSelection $results $MaxPing $MaxServers $MinServers
