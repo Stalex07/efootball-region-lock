@@ -1,10 +1,10 @@
 # TODO
 
-Errores encontrados durante el refactor por capas (v2.0.2 ya los tenía). Se dejaron como estaban a propósito: ese cambio solo reorganizaba el código.
+Errores encontrados durante el refactor por capas (v2.0.2 ya los tenía). El refactor los dejó como estaban a propósito, porque solo reorganizaba el código; se arreglan aparte y se marcan aquí.
 
 ## Importantes
 
-- [ ] **Un fallo del firewall puede pasar por éxito desde una consola abierta.** Al ejecutar `.\eFootball-RegionLock.ps1` desde un PowerShell ya abierto (la forma que indica el README), los cmdlets del firewall no ven el `$ErrorActionPreference = 'Stop'` del script. Si Windows rechaza una regla, `Install-ToolRules` no se entera: borra las reglas anteriores y dice "Listo". Con `Run.bat`, `Run-Console.bat` y la ventana no pasa. Arreglo: `-ErrorAction Stop` en `New-NetFirewallRule` (`src/Firewall.psm1`).
+- [x] **Un fallo del firewall puede pasar por éxito desde una consola abierta.** *(Arreglado.)* Al ejecutar `.\eFootball-RegionLock.ps1` desde un PowerShell ya abierto (la forma que indica el README), los cmdlets del firewall no ven el `$ErrorActionPreference = 'Stop'` del script. Si Windows rechaza una regla, `Install-ToolRules` no se entera: borra las reglas anteriores y dice "Listo". Con `Run.bat`, `Run-Console.bat` y la ventana no pasa. Arreglo: `-ErrorAction Stop` en `New-NetFirewallRule` (`src/Firewall.psm1`).
 - [ ] **Los rangos bloqueados se cuentan dos veces.** La ventana y `-Mode Status` suman los rangos de las reglas UDP y los de las TCP, que son los mismos: muestran por ejemplo 8780 cuando son 4390. Está en `Get-RuleRangeCount` (`src/Firewall.psm1`).
 
 ## Menores

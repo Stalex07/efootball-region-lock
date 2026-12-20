@@ -1,9 +1,9 @@
 # Firewall: the Windows Firewall rules of this tool, and which IP ranges they block.
 # Depends on Core.
 #
-# The firewall cmdlets only see the GLOBAL $ErrorActionPreference, not the one of this module.
-# Install-ToolRules needs 'Stop' there to notice a failure and undo the changes, so whoever
-# runs it in a new runspace must set it (see UI\Window\Worker.ps1).
+# The firewall cmdlets do not see the $ErrorActionPreference of this module (only the global
+# one), so every call that changes something says -ErrorAction Stop itself. Without it, a rule
+# rejected by Windows would go unnoticed.
 
 $ErrorActionPreference = 'Stop'   # a module does not inherit it from the script that imports it
 
@@ -79,7 +79,7 @@ function Install-ToolRules($Targets, [string[]]$RangeList, $Kept, [string]$ModeN
                 $part++
                 $chunk = $RangeList[$i..([Math]::Min($i + $ChunkSize - 1, $RangeList.Count - 1))]
                 $rule = New-NetFirewallRule -DisplayName "$RuleGroup #$part$suffix" -Group $RuleGroup -Description $description `
-                    -Direction Outbound -Action Block -Protocol $proto -RemoteAddress $chunk @target
+                    -Direction Outbound -Action Block -Protocol $proto -RemoteAddress $chunk -ErrorAction Stop @target
                 $newNames.Add($rule.Name)
             }
           }
@@ -88,13 +88,13 @@ function Install-ToolRules($Targets, [string[]]$RangeList, $Kept, [string]$ModeN
         foreach ($n in $newNames) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
         throw
     }
-    if ($oldRules.Count -gt 0) { $oldRules | Remove-NetFirewallRule }
+    if ($oldRules.Count -gt 0) { $oldRules | Remove-NetFirewallRule -ErrorAction Stop }
     [pscustomobject]@{ Created = $newNames.Count; Replaced = $oldRules.Count }
 }
 
 function Remove-ToolRules {
     $rules = Get-ToolRules
-    if ($rules.Count -gt 0) { $rules | Remove-NetFirewallRule }
+    if ($rules.Count -gt 0) { $rules | Remove-NetFirewallRule -ErrorAction Stop }
     $rules.Count
 }
 

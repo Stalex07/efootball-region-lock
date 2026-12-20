@@ -15,7 +15,7 @@ function Start-Work([scriptblock]$Work, [hashtable]$Params, [scriptblock]$OnDone
     $rs.SessionStateProxy.SetVariable('WorkParams', $Params)
     $ps = [PowerShell]::Create()
     $ps.Runspace = $rs
-    # 'Stop' must be global here: see the note at the top of src\Firewall.psm1.
+    # Global, so it also reaches the Windows cmdlets that the layers call.
     $script = "`$ErrorActionPreference = 'Stop'`n" +
               "foreach (`$layer in `$LayerPaths) { Import-Module `$layer }`n" +
               "Set-Language `$UiLang`n" +

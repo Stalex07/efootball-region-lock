@@ -1,4 +1,5 @@
-# Get-BlockRanges only does arithmetic with lists: nothing here reads or changes the firewall.
+# Get-BlockRanges only does arithmetic with lists, and the other tests replace every firewall
+# cmdlet with a fake: nothing here reads or changes the real firewall.
 BeforeAll {
     Import-Module "$PSScriptRoot\..\src\Firewall.psm1" -Force
 
@@ -59,5 +60,49 @@ Describe 'Get-BlockRanges' {
         $b.Ranges | Should -Not -Contain '166.117.0.0/16'
         $b.Ranges | Should -Not -Contain '34.3.0.0/16'
         $b.Regions | Should -Be 5
+    }
+}
+
+Describe 'When Windows rejects a change' {
+    # The real cmdlets report a rejection as an error that does not stop the script by itself.
+    BeforeAll {
+        $script:savedPreference = $global:ErrorActionPreference
+        $global:ErrorActionPreference = 'Continue'      # an open PowerShell console, where the bug happened
+        $script:old = [pscustomobject]@{ Name = 'old'; DisplayName = 'eFootball Region Lock #1'; Description = 'Created by eFootball Region Lock v1' }
+        Mock -ModuleName Firewall Get-ToolRules { , @($old) }
+        Mock -ModuleName Firewall Get-NetFirewallRule { throw 'the real firewall must not be used' }
+        Mock -ModuleName Firewall Remove-NetFirewallRule { } -RemoveParameterType InputObject
+        $script:targets = @(@{ Program = 'C:\game\eFootball.exe' })
+        $script:kept = @([pscustomobject]@{ Provider = 'Amazon'; Region = 'lima'; Location = 'Lima'; Ping = 1 })
+    }
+    AfterAll { $global:ErrorActionPreference = $savedPreference }
+
+    It 'fails, undoes the new rules and keeps the old ones' {
+        $script:n = 0
+        Mock -ModuleName Firewall New-NetFirewallRule {
+            $script:n++
+            if ($script:n -eq 2) {
+                # Like the real one: it only stops the script when it is told to.
+                $action = 'Continue'; if ($PesterBoundParameters.ContainsKey('ErrorAction')) { $action = $PesterBoundParameters.ErrorAction }
+                Write-Error 'Access denied' -ErrorAction $action
+            } else { [pscustomobject]@{ Name = "new-$script:n" } }
+        }
+        { Install-ToolRules $targets @('1.0.0.0/8') $kept 'Test' 100 4 2 2>$null } | Should -Throw '*Access denied*'
+        Should -Invoke -ModuleName Firewall Remove-NetFirewallRule -Times 1 -Exactly -ParameterFilter { $Name -eq 'new-1' }
+        Should -Invoke -ModuleName Firewall Remove-NetFirewallRule -Times 1 -Exactly
+    }
+    It 'replaces the old rules when everything goes well' {
+        Mock -ModuleName Firewall New-NetFirewallRule { [pscustomobject]@{ Name = 'new' } }
+        Mock -ModuleName Firewall Get-ToolRules { , @() }
+        $r = Install-ToolRules $targets @(1..401 | ForEach-Object { "1.0.$_.0/24" }) $kept 'Test' 100 4 2
+        $r.Created | Should -Be 4 -Because '401 ranges are 2 rules of at most 400, for UDP and for TCP'
+        Should -Invoke -ModuleName Firewall New-NetFirewallRule -Times 2 -Exactly -ParameterFilter { $Protocol -eq 'TCP' }
+    }
+    It 'always asks Windows to stop at the first error' {
+        $calls = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\src\Firewall.psm1"), [ref]$null, [ref]$null).FindAll({
+            $args[0] -is [Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -in 'New-NetFirewallRule', 'Remove-NetFirewallRule' }, $true)
+        $calls.Count | Should -Be 4
+        $calls | ForEach-Object { $_.Extent.Text | Should -Match '-ErrorAction (Stop|SilentlyContinue)' }
+        @($calls | Where-Object { $_.Extent.Text -match 'SilentlyContinue' }).Count | Should -Be 1 -Because 'only the clean-up after a failure may ignore errors'
     }
 }
