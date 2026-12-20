@@ -39,6 +39,7 @@
 - [What is never blocked](#what-is-never-blocked)
 - [Command line](#command-line)
 - [Known limitations](#known-limitations)
+- [Project structure](#project-structure)
 - [Uninstall](#uninstall)
 - [FAQ](#faq)
 
@@ -101,7 +102,7 @@ No programming needed. It takes about 3 minutes.
 
 ### 1. Download
 
-Go to the **[latest release](https://github.com/Stalex07/efootball-region-lock/releases/latest)** and download the `.zip` file under **Assets**. Extract it to any folder (for example your Desktop).
+Go to the **[latest release](https://github.com/Stalex07/efootball-region-lock/releases/latest)** and download the `.zip` file under **Assets**. Extract it to any folder (for example your Desktop), keeping all its files together: the program does not work without the `src` folder.
 
 Optional: check that the ZIP is the original. Open PowerShell in your Downloads folder and run:
 
@@ -117,7 +118,7 @@ Double-click **`Run.bat`**. Windows asks for administrator permission: click **Y
 
 <p align="center"><img src="assets/window.png" alt="eFootball Region Lock window" width="100%"></p>
 
-> If Windows shows "Windows protected your PC", it is because the file is not digitally signed and was downloaded from the internet. Only continue (**More info** → **Run anyway**) if you downloaded it from this repository's Releases page, ideally after checking its SHA-256. You can also open the `.ps1` files with Notepad and read every line first.
+> If Windows shows "Windows protected your PC", it is because the file is not digitally signed and was downloaded from the internet. Only continue (**More info** → **Run anyway**) if you downloaded it from this repository's Releases page, ideally after checking its SHA-256. You can also open the `.ps1` and `.psm1` files with Notepad and read every line first.
 
 The top right corner always shows whether rules are active right now.
 
@@ -275,6 +276,44 @@ Run these from an **administrator** PowerShell in the tool's folder. `DryRun`, `
 - **Re-run it every few weeks.** Google and Amazon add new IP ranges over time. Applying again replaces the previous rules.
 - **Match tools:** they need Windows 10 version 2004 or newer and administrator rights. Some game servers ignore ping (for example in the Lima Local Zone): then another server in the same zone is pinged and the ping is shown as "estimated". Only if no server there answers does the card show "no reply". Amazon edge addresses (`166.117.x.x`) are anycast, so their exact city cannot be shown. "Peer-to-peer" means the address is not in the Google or Amazon lists: usually the other player, but it could also be another provider. The tools look at IPv4 traffic only.
 - Konami does not document how server selection works, and its terms neither allow nor forbid firewall rules on your own PC.
+
+## Project structure
+
+The code is organised in layers. Each layer only uses the ones below it, never the other way round, and the console and the window only show things and call the layers.
+
+```text
+Run.bat                         opens the window
+Run-Console.bat                 opens the text menu
+eFootball-RegionLock.ps1        entry point of the console: reads the parameters and starts the mode
+eFootball-RegionLock-GUI.ps1    entry point of the window
+src/
+  UI/Console.psm1               text version
+  UI/Window.psm1, UI/Window/    window, one file per page
+  Match.psm1                    which server a match uses, live monitor, history
+  Firewall.psm1                 the rules, and which IP ranges they block
+  Game.psm1                     where eFootball is installed
+  Selection.psm1                which servers are kept and which are blocked
+  Measurement.psm1              latency to every server
+  Data.psm1                     official IP lists and region names
+  Localization.psm1             English / Spanish texts
+  Core.psm1                     version, default settings and IP arithmetic
+tests/                          automated tests (not needed to use the program)
+TODO.md                         known bugs
+```
+
+**If you make your own ZIP, it must include the `src` folder.** Without it, neither the window nor the console can start:
+
+```powershell
+git archive --format=zip --prefix=eFootball-Region-Lock/ -o eFootball-Region-Lock.zip HEAD LICENSE README.md README.es.md Run.bat Run-Console.bat eFootball-RegionLock.ps1 eFootball-RegionLock-GUI.ps1 src
+```
+
+To run the tests (they never touch the firewall or the network):
+
+```powershell
+Install-Module Pester -Scope CurrentUser -MinimumVersion 5.5 -SkipPublisherCheck   # only once
+Import-Module Pester -MinimumVersion 5.5
+Invoke-Pester .\tests
+```
 
 ## Uninstall
 
