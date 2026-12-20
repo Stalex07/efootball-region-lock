@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'   # a module does not inherit it from the script that imports it
 
 $AppInfo = [pscustomobject]@{
-    Version = '2.0.2'
+    Version = '2.1.0'
     Credit  = 'Powered by @mrstalex'
     DataDir = Join-Path $env:LOCALAPPDATA 'eFootball Region Lock'
 }

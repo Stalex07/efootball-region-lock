@@ -107,7 +107,7 @@ Entra en la **[última versión](https://github.com/Stalex07/efootball-region-lo
 Opcional: comprueba que el ZIP es el original. Abre PowerShell en tu carpeta de Descargas y ejecuta:
 
 ```powershell
-Get-FileHash .\eFootball-Region-Lock-v2.0.2.zip -Algorithm SHA256
+Get-FileHash .\eFootball-Region-Lock-v2.1.0.zip -Algorithm SHA256
 ```
 
 El resultado tiene que coincidir con el **SHA-256** que aparece en las notas de la versión.
