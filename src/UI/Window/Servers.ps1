@@ -54,6 +54,7 @@ function Initialize-ServersPage {
     $btnMeasure.add_Click({ Invoke-Measure })
     $btnApply.add_Click({ Invoke-Apply })
     $btnRemove.add_Click({ Invoke-Remove })
+    Initialize-LiveSwitch
 }
 
 # ---------------------------------------------------------------- the list
@@ -126,6 +127,7 @@ function Set-AutoChecks {
 # ---------------------------------------------------------------- measuring
 
 function Invoke-Measure {
+    Stop-LivePing
     $Sync.Progress = $null
     Set-Busy $true (T 'Finding the game and downloading the official IP lists...' 'Buscando el juego y descargando las listas oficiales de IP...')
     Start-Work -Params @{} -Work {
@@ -170,6 +172,8 @@ function Open-SavedMeasurement {
 
 function Show-Measured($r) {
     # Shared by a fresh measurement and by the saved one loaded when the window opens.
+    Stop-LivePing
+    $State.Addresses = @{}      # filled in by the live ping, so a Local Zone is looked for only once
     $State.Game = $r.Game; $State.Lists = $r.Lists; $State.Results = @($r.Results | ForEach-Object { $_ })
     Show-Results
     if ($r.Game.Targets.Count -eq 0) {
@@ -193,6 +197,7 @@ function Show-Measured($r) {
 # ---------------------------------------------------------------- rules
 
 function Invoke-Apply {
+    Stop-LivePing
     $kept = Get-KeptServers $State.Results (Get-SelectedKeys)
     if ($kept.Count -eq 0) {
         Show-Error (T 'Keep at least one server, or you will not find matches.' 'Deja al menos un servidor, o no encontraras partidos.')

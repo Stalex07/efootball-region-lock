@@ -3,7 +3,7 @@
 
 $Sync = [hashtable]::Synchronized(@{ Progress = $null; Monitor = $null; StopMonitor = $false })
 $State = @{ Jobs = New-Object System.Collections.ArrayList; Busy = $false; Lists = $null; Results = $null; Game = $null; Monitoring = $false }
-$LayerPaths = @('Core', 'Localization', 'Data', 'Measurement', 'Selection', 'Game', 'Firewall', 'Match' |
+$LayerPaths = @('Core', 'Localization', 'Data', 'Measurement', 'Selection', 'Game', 'Firewall', 'Match', 'LivePing' |
     ForEach-Object { Join-Path $PSScriptRoot "..\..\$_.psm1" })
 
 function Start-Work([scriptblock]$Work, [hashtable]$Params, [scriptblock]$OnDone) {

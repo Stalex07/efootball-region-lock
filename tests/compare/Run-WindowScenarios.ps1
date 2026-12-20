@@ -34,6 +34,7 @@ $probe = {
     function Add-Out([string]$Text) { [void]$global:CmpOut.AppendLine($Text) }
     function Get-Hex($Color) { '{0:x8}' -f $Color.ToArgb() }
     function Write-Control($Ctl, [int]$Depth) {
+        if ($chkLive -and $Ctl -eq $chkLive) { return }      # new after v2.0.2
         Add-Out ('{0}{1} "{2}" {3} fore={4} back={5} font={6}/{7}/{8} on={9} vis={10} dock={11}' -f (' ' * $Depth), $Ctl.GetType().Name, $Ctl.Text, $Ctl.Bounds,
             (Get-Hex $Ctl.ForeColor), (Get-Hex $Ctl.BackColor), $Ctl.Font.Name, $Ctl.Font.Size, $Ctl.Font.Style, $Ctl.Enabled, $Ctl.Visible, $Ctl.Dock)
         if ($Ctl -is [Windows.Forms.DataGridView]) {
@@ -74,6 +75,8 @@ $probe = {
     }
 
     $form.StartPosition = 'Manual'; $form.Location = Microsoft.PowerShell.Utility\New-Object Drawing.Point(-4000, -4000); $form.ShowInTaskbar = $false
+    # The live ping switch did not exist in v2.0.2: hide it and compare everything else.
+    if ($chkLive) { $chkLive.Visible = $false }
     $form.Show(); Write-Step 'opened'
     $btnMeasure.PerformClick(); Write-Step 'measured'
     if ($global:Cmp.Admin) {

@@ -130,6 +130,7 @@ Press **1. Measure servers**. The tool finds your game, measures the latency to 
 - The automatic choice keeps the servers under **Max ping** (100 ms), at most **Max servers** (4), plus the nearby Amazon Local Zones such as Lima. Change the two numbers and the ticks update at once.
 - You can also tick or untick any server by hand. **Automatic choice** puts the ticks back.
 - Servers marked **Always open** (game services, servers that do not reply) cannot be blocked.
+- **Live ping** (bottom right) measures again, every 2.5 seconds, the servers under your max ping and shows the value in blue. Every value is one real sample, so small jumps are normal; a server that does not answer shows **no reply**. It is only shown: it does not change the ticks or what Apply does. It turns itself off when you measure, apply, change tab or minimize the window. Keep it off while you play.
 
 ### 4. Apply
 
@@ -289,6 +290,7 @@ eFootball-RegionLock-GUI.ps1    entry point of the window
 src/
   UI/Console.psm1               text version
   UI/Window.psm1, UI/Window/    window, one file per page
+  LivePing.psm1                 live ping of the window, round after round
   Match.psm1                    which server a match uses, live monitor, history
   Firewall.psm1                 the rules, and which IP ranges they block
   Game.psm1                     where eFootball is installed

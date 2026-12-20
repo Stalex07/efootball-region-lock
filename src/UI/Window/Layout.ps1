@@ -68,6 +68,7 @@ function Join-Layout {
 }
 
 function Show-Page([string]$Name) {
+    if ($Name -ne 'Servers') { Stop-LivePing }
     $pageServers.Visible = ($Name -eq 'Servers')
     $pageMatch.Visible = ($Name -eq 'Match')
     $pageHistory.Visible = ($Name -eq 'History')
@@ -86,13 +87,14 @@ function Set-Busy([bool]$Busy, [string]$Text = '') {
     $State.Busy = $Busy
     $progress.Visible = $Busy
     if ($Busy) { $progress.Style = 'Marquee'; $statusText.Text = $Text }
-    foreach ($b in $btnMeasure, $btnApply, $btnRemove, $btnCheck, $btnAuto) { $b.Enabled = -not $Busy }
+    foreach ($b in $btnMeasure, $btnApply, $btnRemove, $btnCheck, $btnAuto, $chkLive) { $b.Enabled = -not $Busy }
     if (-not $Busy) { Update-Buttons }
 }
 
 function Update-Buttons {
     $hasResults = [bool]$State.Results
     $btnAuto.Enabled = $hasResults -and -not $State.Busy
+    $chkLive.Enabled = $hasResults -and -not $State.Busy
     $canApply = $hasResults -and $IsAdmin -and -not $State.Busy -and $State.Game -and $State.Game.Targets.Count -gt 0
     if ($canApply) { $canApply = @($State.Results | Where-Object { $_.Blocked }).Count -gt 0 }
     $btnApply.Enabled = $canApply

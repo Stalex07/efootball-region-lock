@@ -23,6 +23,7 @@ $UiLang = 'auto'
 . (Join-Path $PSScriptRoot 'Window\Worker.ps1')
 . (Join-Path $PSScriptRoot 'Window\Layout.ps1')
 . (Join-Path $PSScriptRoot 'Window\Servers.ps1')
+. (Join-Path $PSScriptRoot 'Window\Live.ps1')
 . (Join-Path $PSScriptRoot 'Window\Match.ps1')
 . (Join-Path $PSScriptRoot 'Window\History.ps1')
 
@@ -51,6 +52,7 @@ function Initialize-Window([string]$Lang) {
     $timer.add_Tick({
         Update-Progress
         Update-LiveMonitor
+        Update-LivePing
         Complete-Jobs
     })
 
@@ -69,6 +71,7 @@ function Initialize-Window([string]$Lang) {
     })
 
     $form.add_FormClosing({
+        Stop-LivePing
         $Sync.StopMonitor = $true
         $timer.Stop()
         foreach ($job in @($State.Jobs)) { try { $job.Ps.Stop(); $job.Ps.Dispose(); $job.Rs.Dispose() } catch { } }

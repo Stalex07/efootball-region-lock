@@ -111,7 +111,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # This file only reads the parameters and starts the right mode. The work is done by the
-# layers in src\ (Core, Localization, Data, Measurement, Selection, Game, Firewall, Match)
+# layers in src\ (Core, Localization, Data, Measurement, Selection, Game, Firewall, Match, LivePing)
 # and the text is shown by src\UI\Console.psm1. Paths start at this file, so the tool works
 # from any folder.
 $src = Join-Path $PSScriptRoot 'src'
@@ -119,7 +119,7 @@ Import-Module (Join-Path $src 'Localization.psm1') -Scope Local
 Set-Language $Lang
 
 if ($Mode -eq 'Library') {
-    foreach ($layer in 'Core', 'Data', 'Measurement', 'Selection', 'Game', 'Firewall', 'Match') {
+    foreach ($layer in 'Core', 'Data', 'Measurement', 'Selection', 'Game', 'Firewall', 'Match', 'LivePing') {
         Import-Module (Join-Path $src "$layer.psm1") -Scope Local
     }
     return

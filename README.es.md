@@ -130,6 +130,7 @@ Pulsa **1. Medir servidores**. La herramienta encuentra tu juego, mide la latenc
 - La elección automática mantiene los servidores por debajo del **Ping máximo** (100 ms), como máximo **Máx. servidores** (4), más las Local Zones de Amazon cercanas, como Lima. Cambia esos dos números y las marcas se actualizan al instante.
 - También puedes marcar o desmarcar cualquier servidor a mano. **Elección automática** vuelve a poner las marcas sugeridas.
 - Los servidores con **Siempre abierta** (servicios del juego, servidores que no responden) no se pueden bloquear.
+- **Ping en vivo** (abajo a la derecha) vuelve a medir cada 2,5 segundos los servidores por debajo de tu ping máximo y muestra el valor en azul. Cada valor es una sola muestra real, así que es normal que salte un poco; si un servidor no contesta, pone **sin resp.** Solo se muestra: no cambia las marcas ni lo que hace Aplicar. Se apaga solo al medir, aplicar, cambiar de pestaña o minimizar la ventana. Déjalo apagado mientras juegas.
 
 ### 4. Aplicar
 
@@ -289,6 +290,7 @@ eFootball-RegionLock-GUI.ps1    entrada de la ventana
 src/
   UI/Console.psm1               versión de texto
   UI/Window.psm1, UI/Window/    ventana, un archivo por pestaña
+  LivePing.psm1                 ping en vivo de la ventana, ronda tras ronda
   Match.psm1                    qué servidor usa un partido, monitor en vivo, historial
   Firewall.psm1                 las reglas y qué rangos de IP bloquean
   Game.psm1                     dónde está instalado eFootball

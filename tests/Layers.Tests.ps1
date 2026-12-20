@@ -8,6 +8,7 @@ BeforeDiscovery {
         @{ Name = 'Selection';    Allowed = @('Localization') }
         @{ Name = 'Game';         Allowed = @() }
         @{ Name = 'Firewall';     Allowed = @('Core') }
+        @{ Name = 'LivePing';     Allowed = @('Data', 'Measurement', 'Selection') }
         @{ Name = 'Match';        Allowed = @('Core', 'Localization', 'Data', 'Measurement') }
     )
 }

@@ -26,23 +26,37 @@ function Get-Stats([double[]]$Values) {
 }
 
 # ---------------------------------------------------------------- probes
+# Whatever measures a server also says which address answered (Address), so it can be measured
+# again later without looking for it.
+
+function Resolve-IPv4([string]$HostName) {
+    try { [Net.Dns]::GetHostAddresses($HostName) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 } catch { $null }
+}
+
+function Measure-TcpSample($Ip, [int]$Port, [int]$TimeoutMs) {
+    # Time to open one connection, in ms, or $null if it was not opened.
+    $tc = New-Object Net.Sockets.TcpClient
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $ok = $tc.ConnectAsync($Ip, $Port).Wait($TimeoutMs)
+        $sw.Stop()
+        if ($ok -and $tc.Connected) { $sw.Elapsed.TotalMilliseconds }
+    } catch { $sw.Stop() } finally { $tc.Close() }
+}
+
+function Add-Address($Stats, $Address) {
+    if ($Stats) { $Stats | Add-Member -NotePropertyName Address -NotePropertyValue ([string]$Address) -PassThru }
+}
 
 function Measure-Tcp([string]$HostName, [int]$Port = 443, [int]$Samples = 5) {
-    try {
-        $ip = [Net.Dns]::GetHostAddresses($HostName) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
-    } catch { return $null }
+    $ip = Resolve-IPv4 $HostName
     if (-not $ip) { return $null }
     $vals = @()
     for ($i = 0; $i -lt $Samples; $i++) {
-        $tc = New-Object Net.Sockets.TcpClient
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        try {
-            $ok = $tc.ConnectAsync($ip, $Port).Wait(3000)
-            $sw.Stop()
-            if ($ok -and $tc.Connected) { $vals += $sw.Elapsed.TotalMilliseconds }
-        } catch { $sw.Stop() } finally { $tc.Close() }
+        $ms = Measure-TcpSample $ip $Port 3000
+        if ($null -ne $ms) { $vals += $ms }
     }
-    Get-Stats $vals
+    Add-Address (Get-Stats $vals) $ip
 }
 
 function Measure-Icmp([string]$Ip, [int]$Count = 10, [int]$IntervalMs = 300) {
@@ -144,15 +158,15 @@ function Measure-AwsZone([string[]]$Cidrs) {
         try { $r = $ping.Send($best, 1000); if ($r.Status -eq 'Success') { $vals += [double]$r.RoundtripTime } } catch { }
     }
     $ping.Dispose()
-    Get-Stats $vals
+    Add-Address (Get-Stats $vals) $best
 }
 
 # ---------------------------------------------------------------- every server
 
 function New-Result($Provider, $Region, $Location, $Stats, [bool]$IsZone = $false) {
-    $ping = $null; $jit = $null
-    if ($Stats) { $ping = $Stats.Median; $jit = $Stats.Jitter }
-    [pscustomobject]@{ Provider = $Provider; Region = $Region; Location = $Location; Ping = $ping; Jitter = $jit; IsZone = $IsZone; Decision = ''; Blocked = $false }
+    $ping = $null; $jit = $null; $address = ''
+    if ($Stats) { $ping = $Stats.Median; $jit = $Stats.Jitter; $address = $Stats.Address }
+    [pscustomobject]@{ Provider = $Provider; Region = $Region; Location = $Location; Ping = $ping; Jitter = $jit; IsZone = $IsZone; Address = $address; Decision = ''; Blocked = $false }
 }
 
 function Get-TargetLabel($Target) {
@@ -170,22 +184,28 @@ function Measure-Target($Target) {
     New-Result $Target.Provider $Target.Region $Target.Location $stats $Target.IsZone
 }
 
+function New-MeasurePool([int]$Size) {
+    # Runspaces that already loaded this module, to measure Size servers at the same time.
+    $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $iss.ImportPSModule([string[]]@(Join-Path $PSScriptRoot 'Measurement.psm1'))
+    $pool = [RunspaceFactory]::CreateRunspacePool($iss)
+    [void]$pool.SetMaxRunspaces($Size)
+    $pool.Open()
+    $pool
+}
+
 function Measure-AllTargets($Targets, [scriptblock]$OnProgress) {
     # Measures many servers at the same time instead of one by one: full regions 16 at once,
     # Local Zones 2 at once (each zone already pings ~300 addresses in one burst; with more
     # zones in parallel some far zones stop answering, with 2 none are lost). Each server still gets its own 5 samples.
     # Results come back in the same order as $Targets.
-    $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    $iss.ImportPSModule([string[]]@(Join-Path $PSScriptRoot 'Measurement.psm1'))
     $list = @($Targets)
     $results = New-Object 'object[]' $list.Count
     $done = 0
     foreach ($phase in @(@{ Zones = $false; Size = 16 }, @{ Zones = $true; Size = 2 })) {
         $idx = @(for ($i = 0; $i -lt $list.Count; $i++) { if ([bool]$list[$i].IsZone -eq $phase.Zones) { $i } })
         if ($idx.Count -eq 0) { continue }
-        $pool = [RunspaceFactory]::CreateRunspacePool($iss)
-        [void]$pool.SetMaxRunspaces($phase.Size)
-        $pool.Open()
+        $pool = New-MeasurePool $phase.Size
         try {
             $jobs = @(foreach ($i in $idx) {
                 $ps = [PowerShell]::Create()
@@ -216,6 +236,33 @@ function Measure-AllTargets($Targets, [scriptblock]$OnProgress) {
     ,$results
 }
 
+# ---------------------------------------------------------------- one sample
+
+function Find-ServerAddress($Target) {
+    # The address to measure for a server whose Address is not known (a saved measurement does
+    # not keep it). Same places as the full measurement. $null if nothing answers.
+    if ($Target.IsZone) { return (Find-PingableAddress $Target.Cidrs) }
+    $names = @("ec2.$($Target.Region).amazonaws.com")
+    if ($Target.Provider -eq 'Google') { $names = @($GcpProbeServices | ForEach-Object { "$_.$($Target.Region).rep.googleapis.com" }) }
+    foreach ($name in $names) {
+        $ip = Resolve-IPv4 $name
+        if ($ip -and $null -ne (Measure-TcpSample $ip 443 3000)) { return [string]$ip }
+    }
+    $null
+}
+
+function Measure-Once([string]$Address, [bool]$IsZone, [int]$TimeoutMs = 1000) {
+    # One real sample, the same way as the full measurement: ping for Local Zones, connection
+    # time for regions. Whole ms, or $null when the server did not answer in time.
+    if (-not $IsZone) {
+        $ms = Measure-TcpSample $Address 443 $TimeoutMs
+        if ($null -eq $ms) { return $null }
+        return [int][math]::Round($ms)
+    }
+    $ping = New-Object Net.NetworkInformation.Ping
+    try { $r = $ping.Send($Address, $TimeoutMs); if ($r.Status -eq 'Success') { [int]$r.RoundtripTime } } catch { } finally { $ping.Dispose() }
+}
+
 # ---------------------------------------------------------------- last measurement
 
 function Save-Measurement($Results) {
@@ -241,7 +288,7 @@ function Get-SavedMeasurement([int]$MaxHours = 24) {
             $ping = $null; if ($null -ne $_.Ping) { $ping = [int]$_.Ping }
             $jit = $null; if ($null -ne $_.Jitter) { $jit = [int]$_.Jitter }
             [pscustomobject]@{ Provider = $_.Provider; Region = $_.Region; Location = $_.Location; Ping = $ping; Jitter = $jit
-                               IsZone = [bool]$_.IsZone; Decision = ''; Blocked = $false }
+                               IsZone = [bool]$_.IsZone; Address = ''; Decision = ''; Blocked = $false }
         })
         if ($results.Count -eq 0) { return $null }
         [pscustomobject]@{ Date = $date; Results = $results }
@@ -249,4 +296,5 @@ function Get-SavedMeasurement([int]$MaxHours = 24) {
 }
 
 Export-ModuleMember -Function Get-Stats, Measure-Tcp, Measure-Icmp, Test-PingReply, Measure-GcpRegion, Find-PingableAddress,
-    Measure-AwsZone, New-Result, Get-TargetLabel, Measure-Target, Measure-AllTargets, Save-Measurement, Get-SavedMeasurement
+    Measure-AwsZone, New-Result, Get-TargetLabel, Measure-Target, New-MeasurePool, Measure-AllTargets,
+    Find-ServerAddress, Measure-Once, Save-Measurement, Get-SavedMeasurement

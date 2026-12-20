@@ -27,3 +27,33 @@ Describe 'Get-Stats' {
         $s.Jitter | Should -BeOfType [int]
     }
 }
+
+Describe 'Measure-Once' {
+    It 'times a connection for a region and rounds it' {
+        Mock -ModuleName Measurement Measure-TcpSample { 31.6 }
+        Measure-Once '1.2.3.4' $false | Should -Be 32
+        Should -Invoke -ModuleName Measurement Measure-TcpSample -Times 1 -Exactly -ParameterFilter { $Ip -eq '1.2.3.4' -and $Port -eq 443 -and $TimeoutMs -eq 1000 }
+    }
+    It 'returns nothing, not a number, when there is no answer' {
+        Mock -ModuleName Measurement Measure-TcpSample { }
+        Measure-Once '1.2.3.4' $false | Should -BeNullOrEmpty
+    }
+    It 'pings a Local Zone: <Status> gives "<Expected>"' -ForEach @(@{ Status = 'Success'; Expected = '7' }, @{ Status = 'TimedOut'; Expected = '' }) {
+        $fake = [pscustomobject]@{ Status = $Status }
+        $fake | Add-Member ScriptMethod Send { param($a, $t) [pscustomobject]@{ Status = $this.Status; RoundtripTime = 7 } }
+        $fake | Add-Member ScriptMethod Dispose { }
+        Mock -ModuleName Measurement New-Object { $fake }
+        "$(Measure-Once '1.2.3.4' $true)" | Should -Be $Expected
+    }
+}
+
+Describe 'The saved measurement' {
+    It 'keeps its format: it does not store the addresses' {
+        Mock -ModuleName Measurement Initialize-DataFolder { }
+        Mock -ModuleName Measurement Set-Content { $global:LiveJson = $Value }
+        $stats = [pscustomobject]@{ Median = 5; Jitter = 1; Address = '9.9.9.9' }
+        Save-Measurement @(New-Result 'Amazon' 'us-east-1-lim-1' 'Lima' $stats $true)
+        $row = ($global:LiveJson | ConvertFrom-Json).Results[0]; Remove-Variable LiveJson -Scope Global
+        $row.PSObject.Properties.Name -join ' ' | Should -Be 'Provider Region Location Ping Jitter IsZone'
+    }
+}
